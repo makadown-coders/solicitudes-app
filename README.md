@@ -2,12 +2,81 @@
 
 [![Netlify Status](https://api.netlify.com/api/v1/badges/535335da-fd93-4921-a7b8-ec283ab42fda/deploy-status)](https://app.netlify.com/projects/imssb-bc/deploys)
 
-Aplicación **Angular (standalone + signals, zoneless, OnPush)** para capturar y administrar **solicitudes de insumos** con soporte de **KIT**, **CPMs por unidad**, **existencias temporales** y **autocomplete enriquecido**. UI simple y funcional con **TailwindCSS**.
+Aplicación estatal de apoyo operativo para Recursos Humanos, Administración TI, Wishlist, Solicitudes y Abasto en IMSS-Bienestar Baja California.
 
-> Nota: Este frontend consume el backend descrito en el README del servidor (endpoints `/api`).
+
 
 ![Browser baseline](https://img.shields.io/badge/browser%20baseline-March%202025%2B-1f7a1f)
 ![Policy](https://img.shields.io/badge/policy-release%20date%20based-0b57d0)
+
+## Mapa funcional
+
+| Área | Ruta | Alcance |
+| --- | --- | --- |
+| RH | `/rh` | Mi espacio laboral. Perfil institucional, adscripción o unidad de referencia, asistencia propia, vacaciones y consulta de saldos y justificación Excel para Oficina Central. |
+| RH | `/rh-admin` | Padrón institucional, ficha laboral, adscripciones individuales y por lote, comisiones, expediente consolidado, supervisión directa, organigrama, control de asistencia y vacaciones. |
+| RH | `/rh-admin/migracion-asistencias-2026` | Conciliación de asistencia histórica de 2026 antes de importarla. |
+| TI | `/ti/usuarios`, `/ti/personas`, `/ti/inventario-equipos` | Administración de usuarios SSO, personas e inventario de equipos. |
+| Wishlist | `/solicitud-unidad`, `/necesidades-unidad` | Captura de necesidades de primer nivel y consulta por unidad. La consulta también admite un CLUESIMB en la URL. |
+| Solicitudes | `/solicitudes`, `/solicitudesv2` | Captura de solicitudes de insumos y flujo V2 con catálogo, selección, revisión y exportación. |
+| Abasto | `/dashboard-abasto` | Resumen, citas, órdenes, existencias, Rutas de la Salud, balanceo y observación de demanda y cobertura. |
+| Abasto | `/universos-abasto`, `/universos-abasto/:clues` | Universo de claves por hospital y análisis operativo de la unidad. |
+| Abasto | `/cpm-config`, `/admin-kits`, `/homologos-config` | Configuración de CPM, kits y homologación. |
+| Abasto | `/sacia/validador-layout` | Validación del layout de SACIA. |
+
+### Recursos Humanos
+
+- **Mi espacio laboral.** El usuario autenticado consulta sus datos institucionales y su adscripción. La interfaz enmascara identificadores en el perfil. El historial personal de asistencia y las fechas de vacaciones se consultan desde el portal.
+- **Padrón y expediente.** RH administra datos institucionales, adscripciones, comisiones y contexto laboral. La búsqueda de unidades contempla nombre, CLUESIMB y unidades administrativas como Oficina Central. La ficha de trabajador y el expediente consolidado reúnen información de varias secciones.
+- **Organigrama y jefaturas.** RH administra puestos, dependencia y ocupación. La supervisión directa se gestiona desde su propio flujo y se consulta junto con el contexto laboral.
+- **Asistencia.** El personal prepara su lista mensual y descarga el formato institucional DOCX. RH da seguimiento a recepción y estado, consulta la matriz anual y exporta el reporte. La conciliación 2026 tiene su propia pantalla para revisar los datos históricos.
+- **Vacaciones.** El registro se consulta por periodo y fechas. RH cuenta con bolsas y kárdex por persona, con consulta de movimientos y administración de registros. El portal presenta la información del propio trabajador. Para adscripciones elegibles de Oficina Central, la justificación usa la plantilla institucional de Excel y consulta los firmantes que resuelve el backend. El formulario valida periodo, fechas y saldo antes de generar el archivo.
+- **Acceso.** El portal usa sesión SSO. La administración y la pantalla de migración tienen guard de RH. Los servicios del backend aplican el alcance institucional de cada operación. Los expedientes y exportaciones de asistencia o vacaciones contienen datos personales y se manejan en los canales institucionales correspondientes.
+
+### Tecnologías de la Información
+
+- **Usuarios y personas.** Los administradores globales de TI consultan las cuentas SSO y administran su relación con personas y roles dentro del alcance permitido por el backend.
+- **Inventario.** Permite consultar, dar de alta y abrir la ficha de un equipo. La edición técnica cubre datos como serie, marca, modelo, IP, conexión y observaciones. El flujo de asignación se abre por separado y permite revisar el historial.
+- **Edición.** Los diálogos de inventario protegen cambios sin guardar y conservan lo capturado si falla la operación. Si el backend detecta una edición concurrente, el usuario debe revisar los datos vigentes antes de reintentar.
+
+### Wishlist y solicitudes
+
+- **Primer nivel.** El flujo de necesidades utiliza catálogos APS y de programas preventivos. La disponibilidad de un programa puede depender de la unidad. El backend prepara la vista previa de Excel y registra el envío mediante la integración configurada.
+- **Solicitudes V2.** La captura sigue el recorrido **Catálogo → Mi solicitud → Revisión**. Registrar cero o una cantidad positiva incorpora la clave. Borrar la cantidad en una clave seleccionada la deja pendiente. La selección se mantiene al cambiar filtros o página y admite operar sobre las coincidencias del filtro.
+- **Solicitudes históricas.** El flujo de captura existente conserva el autocompletado, importación, exportación y enriquecimiento con CPM, kits y existencias disponibles según la unidad y sus flags.
+
+### Abasto y análisis
+
+| Ruta dentro de `/dashboard-abasto` | Uso |
+| --- | --- |
+| `/concentrado-primer-nivel` | Consolidar capturas Wishlist, revisar cobertura de unidades y exportar el detalle. La matriz de distribución usa la fecha de captura en `America/Tijuana` y genera hojas por jurisdicción. |
+| `/solicitado-vs-surtido` | Conciliar necesidades del primer nivel con salidas por unidad y clave. Incluye vista por mes calendario o ventana móvil de 30 días ampliable hacia atrás, cobertura y sustituciones potenciales. |
+| `/solicitado-vs-surtido-segundo-nivel` | Consultar el concentrado hospitalario con snapshots de solicitudes y salidas SAS de AZM, AZT y AZE. Presenta cobertura, conciliación, orígenes, claves sin solicitud observada, sustituciones potenciales y grupos CNIS. |
+| `/radar-global`, `/radar-global-v2` | Revisar demanda, existencias, órdenes y señales de riesgo. V2 cruza unidad, clave y periodo. |
+| `/existencias`, `/resumen-citas`, `/ordenes-pendientes`, `/ordenes-completadas` | Consultar cortes de inventario y seguimiento de órdenes y citas. |
+| `/analisis/xclave`, `/analisis/balanceo`, `/analisis/balanceo-v2`, `/analisis/homologos` | Explorar datos por clave, propuestas de balanceo y equivalencias. |
+
+Las solicitudes consolidadas representan necesidad capturada. Las salidas SAS sirven como evidencia de despacho y las existencias muestran cortes de las fuentes. En Radar V2 la cobertura proyectada puede incorporar órdenes pendientes. Los homólogos se presentan como sustituciones potenciales. El universo hospitalario 2027 permite buscar claves CNIS, incorporarlas, habilitarlas o deshabilitarlas por unidad y consultar el análisis operativo.
+
+## Código y ejecución
+
+- Angular 21 standalone con TypeScript, Signals, OnPush y Tailwind CSS. Las rutas se declaran en `src/app/app.routes.ts`, las pantallas viven en `src/app/features` y los contratos HTTP se consumen desde `src/app/services`.
+- Node compatible con la CLI instalada en el repositorio: 20.19+ en la rama 20, 22.12+ en la rama 22 o 24+. El repositorio incluye `package-lock.json`.
+- La URL base de la API se lee de `src/environments/environment*.ts`. Desarrollo apunta a `http://localhost:3000/api`. El entorno local permite omitir el flag de Wishlist de primer nivel mediante `bypassPrimerNivelWishlistFlag`. La configuración de producción mantiene el flag operativo.
+- Netlify sirve el resultado estático de `dist/solicitudes-app/browser`. `netlify.toml` declara el fallback de rutas SPA a `index.html`.
+
+```bash
+npm ci
+npm start
+npm run build
+npm test -- --watch=false --browsers=ChromeHeadless
+```
+
+La aplicación se sirve localmente en `http://localhost:4200`. Las pruebas del frontend usan Karma y requieren Chrome o Chromium accesible.
+
+## Notas de release
+
+El borrador de la siguiente versión describe los cambios desde la última etiqueta y las comprobaciones de publicación. [RELEASE-DRAFT.md](RELEASE-DRAFT.md)
 
 ## Browser compatibility
 
@@ -83,7 +152,7 @@ src/
       CpmUnionRow.ts
       CpmExpectedRow.ts
   environments/
-    environment.ts        # usa NG_APP_API_URL (ver .env)
+    environment.ts        # URL base local de la API
 styles.css                # Tailwind, utilidades y estilos globales
 ```
 
@@ -91,7 +160,7 @@ styles.css                # Tailwind, utilidades y estilos globales
 
 ## 🔌 Integraciones de backend usadas
 
-- **Artículos (SQLite)**: `GET /api/articulos?q=...`
+- **Artículos (PostgreSQL)**: `GET /api/articulos?q=...`
 - **Artículos (mapa completo)**: `GET /api/articulos/all`
 - **CPMs por unidad**: `GET /api/cpms/by-unidad?cluesimb=...`
 - **CPMs esperados vs. unidad**: `GET /api/cpms/expected-vs?cluesimb=...`
@@ -101,89 +170,7 @@ styles.css                # Tailwind, utilidades y estilos globales
 - **Feature flags**: `GET /api/solicitudes-config/effective?cluesimb=...&nivel=...`
 - **Allowlist de unidades**: `GET /api/solicitudes-config/allowlist-unidades`
 
-> **`environment.apiUrl`** debe apuntar al host del backend (ver sección de entorno).
-
----
-
-## ⚙️ Variables de entorno (frontend)
-
-El proyecto usa **@ngx-env/builder** para cargar variables desde `.env` en tiempo de build.  
-Decláralas con el prefijo **`NG_APP_`**.
-
-Ejemplo `.env`:
-```ini
-# URL base del backend
-NG_APP_API_URL=http://localhost:3000/api
-
-# (Opcional) Telemetría o toggles de UI
-NG_APP_APP_NAME=Solicitudes IMSS-B
-NG_APP_ENABLE_KIT_MODAL=true
-```
-
-Asegúrate de tener el archivo de tipos (p. ej. `src/.env.d.ts`) si ya está configurado:
-```ts
-declare namespace NodeJS {
-  interface ProcessEnv {
-    NG_APP_API_URL: string;
-    NG_APP_APP_NAME?: string;
-    NG_APP_ENABLE_KIT_MODAL?: string;
-  }
-}
-```
-
-En `environment.ts` se expone como:
-```ts
-export const environment = {
-  apiUrl: process.env.NG_APP_API_URL
-};
-```
-
----
-
-## 🛠️ Requisitos previos
-
-- Node.js 18+ (recomendado 20+)
-- pnpm o npm (usa el que tengas configurado en el repo)
-- Backend corriendo y accesible (ver `NG_APP_API_URL`)
-
----
-
-## ▶️ Ejecución local
-
-```bash
-# instalar deps
-npm install
-# o pnpm install
-
-# levantar en desarrollo
-npm start
-# o: ng serve --open
-```
-
-La app quedará disponible en `http://localhost:4200/` (por defecto).  
-Verifica conectividad al backend (en `NG_APP_API_URL`).
-
----
-
-## 🏗️ Build de producción
-
-```bash
-npm run build
-# genera dist/ con assets estáticos
-```
-
-### Despliegue en Netlify (estático)
-
-1. Construye el proyecto (o deja que Netlify lo haga con `npm run build`).
-2. Directorio de publicación: `dist/<nombre-app>`.
-3. Redirecciones SPA (archivo `netlify.toml`):
-   ```toml
-   [[redirects]]
-     from = "/*"
-     to = "/index.html"
-     status = 200
-   ```
-4. Configura variable `NG_APP_API_URL` en Netlify para apuntar al backend.
+> La URL base vive en los archivos de entorno descritos arriba.
 
 ---
 
@@ -226,23 +213,6 @@ npm run build
 - [ ] Reglas de cantidad aplicadas (CPM > reordenSug > default; **≥ 1**).
 - [ ] No aparecen cantidades 0 al agregar desde existencias por unidad.
 - [ ] Cambiar de unidad **no** arrastra estado previo (aislado por `cluesimb`).
-
----
-
-## 🧭 Roadmap corto
-
-- Mejora de accesibilidad (foco y navegación con teclado en modal).
-- Persistencia opcional de toggles del modal (localStorage).
-- Filtros por AZM/AZE/AZT en dataset del modal.
-- Vista de **trazabilidad** integrada (si el backend está disponible).
-
----
-
-## 📌 Aviso
-
-Esta aplicación es un **apoyo operativo** para captura y análisis local.  
-**No sustituye** plataformas oficiales ni maneja datos personales sensibles.  
-Úsese para **transparencia y eficiencia** mientras se consolidan procesos oficiales.
 
 ---
 
