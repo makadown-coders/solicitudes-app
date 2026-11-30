@@ -336,6 +336,21 @@ export interface RhMiContextoResponse {
   permisos: RhMiContextoPermisos;
 }
 
+export type RhRolFirmanteVacaciones = 'SOLICITANTE' | 'JEFE_MAXIMO' | 'JEFE_DIRECTO' | 'SEGUNDO_SUPERIOR';
+
+export interface RhFirmantesVacacionesResponse {
+  unidad_medica_id: number;
+  estado: 'COMPLETO' | 'INCOMPLETO' | 'NO_AUTOMATIZADO';
+  nivel_jerarquico: number | null;
+  participantes: {
+    rol_tecnico: RhRolFirmanteVacaciones;
+    persona_id: number;
+    nombre_completo: string | null;
+    cargo: string | null;
+  }[];
+  motivos: { codigo: string; rol_tecnico: RhRolFirmanteVacaciones }[];
+}
+
 /**
  * Filtro de estado aceptado por `GET /api/rh/personas`.
  */
@@ -962,6 +977,10 @@ export class RhService {
    * Consulta personal de solo lectura de vacaciones del empleado autenticado (`GET /api/rh/mi-vacaciones`).
    * Nunca envía `persona_id` ni `user_id`; la identidad se resuelve exclusivamente en el backend.
    */
+  obtenerMisFirmantesVacacionesRh(): Promise<RhFirmantesVacacionesResponse> {
+    return firstValueFrom(this.http.get<RhFirmantesVacacionesResponse>(`${this.baseUrl}/mi-vacaciones/firmantes`));
+  }
+
   async obtenerMisVacacionesRh(periodoId?: number | null): Promise<RhMiVacacionesResponse> {
     let httpParams = new HttpParams();
     if (periodoId != null && Number.isInteger(periodoId) && periodoId > 0) {
