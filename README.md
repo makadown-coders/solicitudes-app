@@ -74,6 +74,15 @@ npm test -- --watch=false --browsers=ChromeHeadless
 
 La aplicación se sirve localmente en `http://localhost:4200`. Las pruebas del frontend usan Karma y requieren Chrome o Chromium accesible.
 
+## Mantenimiento de seguridad y dependencias
+
+- **Mantenimiento preventivo:** Se actualizaron dependencias directas y transitivas compatibles (`@angular/cdk`, `lucide-angular`, `lodash-es`, `postcss`, `tar`, `brace-expansion` y utilidades de red/build) para reducir la exposición a vulnerabilidades conocidas sin modificar la funcionalidad ni la arquitectura de la aplicación.
+- **SheetJS (`xlsx`):** Actualizado de `0.18.5` a `0.20.3` mediante su distribución oficial (`cdn.sheetjs.com`), mitigando vulnerabilidades conocidas de la versión anterior. Los entornos de build/despliegue requieren acceso HTTPS saliente a `cdn.sheetjs.com`.
+- **Reproducibilidad:** Se resolvieron conflictos previos de *peer dependencies*, logrando un árbol consistente que instala de forma limpia y reproducible con `npm ci` estándar (sin `--legacy-peer-deps`).
+- **Validación:** Compilación de producción (`ng build`), regresión documental automatizada (importación/exportación Excel y contratos estructurales) y **aceptación funcional manual** reportada como satisfactoria por el usuario dentro del alcance probado (sin implicar cobertura manual exhaustiva ni compatibilidad universal).
+- **Versión:** `package.json` normalizado a `5.0.2` (SemVer PATCH).
+- **Riesgos residuales y mantenimiento futuro:** Permanecen pendientes actualizaciones que requieren ventanas coordinadas (actualización mayor/coordinada de Angular y herramientas de build como `piscina`, copias residuales de `minimatch` y la evaluación futura de una alternativa mantenida a `exceljs@4.4.0` / `uuid@8.3.2`).
+
 ## Notas de release
 
 El borrador de la siguiente versión describe los cambios desde la última etiqueta y las comprobaciones de publicación. [RELEASE-DRAFT.md](RELEASE-DRAFT.md)
