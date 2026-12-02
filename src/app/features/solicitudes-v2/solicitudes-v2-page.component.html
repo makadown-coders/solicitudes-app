@@ -2,63 +2,61 @@
   <header class="page-header">
     <div class="title-block"><h1>Solicitudes V2</h1><span class="sandbox-badge">Sandbox 2027</span></div>
     <p><strong>Modo sandbox:</strong> el borrador se conserva en este navegador; no se envía ni registra ninguna solicitud.</p>
+    @if (contextoValido()) {
+      <p data-estado-recepcion role="status"
+        [class.text-emerald-800]="recepcionHabilitada()" [class.text-amber-800]="!recepcionHabilitada()">
+        {{ recepcionHabilitada() ? 'Recepción de solicitudes habilitada' : 'Recepción de solicitudes cerrada' }}
+      </p>
+    }
   </header>
 
   <section class="context-panel" aria-labelledby="context-title">
     <div class="context-heading">
       <div>
-        <h2 id="context-title">Preparar solicitud</h2>
-        <p>Selecciona la unidad y el mes para consultar su catálogo de claves.</p>
+        <h2 id="context-title">{{ universoCargado() ? 'Unidad identificada' : 'Identifica tu unidad' }}</h2>
+        <p>{{ universoCargado() ? contexto().unidad?.nombre : 'Captura la CLUES IMSS-Bienestar para consultar el catálogo de tu unidad.' }}</p>
       </div>
       @if (cambiosSinGuardar()) { <span class="unsaved-dot">Borrador local actualizado</span> }
     </div>
 
-    @if (errorUnidades()) {
-      <div class="alert error" role="alert"><span>{{ errorUnidades() }}</span><button type="button" (click)="cargarUnidades()">Reintentar</button></div>
-    }
-
-    <div class="context-grid">
-      <label class="field hospital-field">
-        <span>Hospital</span>
-        <select [ngModel]="contexto().unidad?.id ?? ''" (ngModelChange)="seleccionarUnidad($event)" [disabled]="cargandoUnidades()">
-          <option value="">{{ cargandoUnidades() ? 'Consultando hospitales…' : 'Selecciona un hospital' }}</option>
-          @for (unidad of unidades(); track unidad.id) {
-            <option [value]="unidad.id">{{ unidad.nombre }} · {{ unidad.cluesimb || unidad.cluessa || 'Sin CLUES' }}</option>
-          }
-        </select>
-      </label>
-
-      <label class="field">
-        <span>Periodo mensual</span>
-        <select [ngModel]="contexto().periodo" (ngModelChange)="actualizarPeriodo($event)">
-          <option value="">Selecciona un mes</option>
-          <option value="2027-01">Enero 2027</option>
-          <option value="2027-02">Febrero 2027</option>
-          <option value="2027-03">Marzo 2027</option>
-          <option value="2027-04">Abril 2027</option>
-          <option value="2027-05">Mayo 2027</option>
-          <option value="2027-06">Junio 2027</option>
-          <option value="2027-07">Julio 2027</option>
-          <option value="2027-08">Agosto 2027</option>
-          <option value="2027-09">Septiembre 2027</option>
-          <option value="2027-10">Octubre 2027</option>
-          <option value="2027-11">Noviembre 2027</option>
-          <option value="2027-12">Diciembre 2027</option>
-        </select>
-      </label>
-
-      <label class="field">
-        <span>Responsable de captura</span>
-        <input type="text" maxlength="255" placeholder="Nombre completo" [ngModel]="contexto().responsableCaptura" (ngModelChange)="actualizarResponsable($event)" />
-      </label>
-
+    @if (universoCargado()) {
       <div class="load-action">
-        <span>Catálogo hospitalario</span>
-        <button class="primary-button" type="button" (click)="cargarUniverso()" [disabled]="!contextoValido() || cargandoUniverso()">
-          {{ cargandoUniverso() ? 'Consultando catálogo…' : (universoCargado() ? 'Recargar universo' : 'Comenzar solicitud') }}
-        </button>
+        <span>CLUES IMSS-Bienestar: {{ contexto().unidad?.cluesimb }}</span>
+        <button class="secondary-button" type="button" (click)="volverAIdentificacion()"
+          [disabled]="simulandoEnvio() || descargandoExcel() || descargandoExcelInterno()">Cambiar de unidad</button>
       </div>
-    </div>
+    } @else {
+      <form class="context-grid" (ngSubmit)="contextoValido() ? cargarUniverso() : identificarUnidad()">
+        <label class="field">
+          <span>CLUES IMSS-Bienestar</span>
+          <input type="text" name="clues" maxlength="11" placeholder="Ej. BCIMB000010" required
+            autocomplete="off" autocapitalize="characters" spellcheck="false"
+            [ngModel]="cluesCapturada()" (ngModelChange)="actualizarClues($event)"
+            [disabled]="cargandoUnidades() || cargandoUniverso()" />
+        </label>
+
+        <label class="field">
+          <span>Nombre de la unidad</span>
+          <input type="text" [value]="contexto().unidad?.nombre ?? ''" placeholder="Se identifica al verificar la CLUES" readonly />
+        </label>
+
+        <label class="field">
+          <span>Persona capturista (opcional)</span>
+          <input type="text" name="responsable" maxlength="255" placeholder="Nombre completo"
+            [ngModel]="contexto().responsableCaptura" (ngModelChange)="actualizarResponsable($event)" />
+        </label>
+
+        <div class="load-action">
+          <button class="primary-button" type="submit"
+            [disabled]="!cluesCapturada() || cargandoUnidades() || cargandoUniverso()">
+            {{ cargandoUnidades() ? 'Verificando CLUES…' : cargandoUniverso() ? 'Consultando catálogo…' : contextoValido() ? 'Continuar al catálogo' : 'Verificar CLUES' }}
+          </button>
+        </div>
+      </form>
+      @if (errorUnidades()) {
+        <div class="alert error" role="alert">{{ errorUnidades() }}</div>
+      }
+    }
   </section>
 
   @if (errorUniverso()) {
@@ -73,7 +71,7 @@
       <div class="welcome-mark" aria-hidden="true">+</div>
       <div>
         <h2>Tu catálogo hospitalario aparecerá aquí</h2>
-        <p>Selecciona un hospital y periodo para comenzar a preparar tu solicitud.</p>
+        <p>Identifica tu unidad para comenzar a preparar tu solicitud.</p>
       </div>
     </section>
   }
@@ -103,8 +101,108 @@
       <section class="workspace-panel" aria-labelledby="catalog-title">
         <div class="workspace-heading">
           <div><h2 id="catalog-title">Catálogo del hospital</h2><p>Selecciona claves o captura directamente una cantidad para agregarlas a Mi solicitud.</p></div>
-          <button type="button" class="secondary-button" (click)="cambiarVista('SOLICITUD')">Continuar a Mi solicitud ({{ resumen().seleccionadas }})</button>
+          <div class="selection-actions">
+            <button type="button" class="secondary-button" aria-controls="precarga-panel"
+              [attr.aria-expanded]="mostrandoPrecarga()"
+              (click)="mostrandoPrecarga() ? cerrarPrecarga() : mostrandoPrecarga.set(true)">Importar precarga</button>
+            <button type="button" class="secondary-button" aria-controls="clave-externa-panel"
+              [attr.aria-expanded]="mostrarClaveExterna()"
+              (click)="mostrarClaveExterna() ? cerrarClaveExterna() : mostrarClaveExterna.set(true)">Agregar clave fuera del universo</button>
+            <button type="button" class="secondary-button" (click)="cambiarVista('SOLICITUD')">Continuar a Mi solicitud ({{ resumen().seleccionadas }})</button>
+          </div>
         </div>
+
+        @if (avisoPrecarga()) { <p class="mb-3 text-sm" role="status">{{ avisoPrecarga() }}</p> }
+        @if (mostrandoPrecarga()) {
+          <section id="precarga-panel" class="mb-4 grid gap-3 rounded-lg border border-slate-200 p-3" aria-label="Vista previa de precarga">
+            <label class="field">
+              <span>Archivo de precarga (.xlsx, .xls o .csv)</span>
+              <input type="file" accept=".xlsx,.xls,.csv" (change)="prepararPrecarga($any($event.target))" />
+            </label>
+            @if (leyendoPrecarga()) { <p role="status">Leyendo y verificando las claves…</p> }
+            @if (errorPrecarga()) { <p class="text-sm text-red-800" role="alert">{{ errorPrecarga() }}</p> }
+            @if (vistaPreviaPrecarga().length) {
+              @let resumen = resumenPrecarga();
+              <div class="metrics" aria-label="Resumen de precarga">
+                <span>{{ resumen.filas }} filas leídas</span>
+                <span>{{ resumen.identificadas }} claves identificadas</span>
+                <span>{{ resumen.dentro }} dentro del universo</span>
+                <span>{{ resumen.fuera }} fuera del universo</span>
+                <span>{{ resumen.porRevisar }} filas por revisar</span>
+                <span>{{ resumen.duplicadas }} filas duplicadas</span>
+                <span>{{ resumen.invalidas }} cantidades inválidas</span>
+              </div>
+              <p class="text-sm">Los duplicados y las filas por revisar se omiten. Marca las cantidades existentes que quieras reemplazar.</p>
+              <ul class="grid max-h-80 gap-2 overflow-auto text-sm" aria-label="Filas de la precarga">
+                @for (fila of vistaPreviaPrecarga(); track fila.fila) {
+                  <li class="flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded border border-slate-200 p-2">
+                    <span>Fila {{ fila.fila }}</span>
+                    <strong>{{ fila.renglon?.clave || fila.clave || 'Sin clave válida' }}</strong>
+                    @if (fila.renglon?.fueraUniverso) { <span class="text-amber-800">Fuera del universo</span> }
+                    @if (!fila.renglon) { <span class="text-amber-800">Clave por revisar · {{ fila.motivo }}</span> }
+                    @if (fila.duplicada) { <span class="text-amber-800">Duplicada en el archivo</span> }
+                    <span>{{ fila.cantidad === null ? 'Cantidad inválida' : 'Importada: ' + fila.cantidad }}</span>
+                    @if (fila.cantidadActual !== undefined) {
+                      <span>Actual: {{ fila.cantidadActual ?? 'Sin captura' }}</span>
+                    }
+                    @if (fila.renglon && !fila.duplicada && fila.cantidad !== null && fila.cantidadActual !== undefined) {
+                      <label class="inline-flex cursor-pointer items-center gap-1">
+                        <input type="checkbox" [checked]="reemplazosPrecarga().has(fila.renglon.claveNormalizada)"
+                          (change)="autorizarReemplazoPrecarga(fila.renglon.claveNormalizada, $any($event.target).checked)" />
+                        Reemplazar cantidad de {{ fila.renglon.clave }}
+                      </label>
+                    }
+                  </li>
+                }
+              </ul>
+            }
+            <div class="selection-actions">
+              <button type="button" class="secondary-button" (click)="cerrarPrecarga()">Cancelar</button>
+              <button type="button" class="primary-button" (click)="aplicarPrecarga()"
+                [disabled]="leyendoPrecarga() || !aplicablesPrecarga().length">Confirmar importación ({{ aplicablesPrecarga().length }})</button>
+            </div>
+          </section>
+        }
+
+        @if (mostrarClaveExterna()) {
+          <section id="clave-externa-panel" class="mb-4 grid gap-3 rounded-lg border border-slate-200 p-3">
+            <form class="flex flex-wrap items-end gap-2" (ngSubmit)="buscarClaveExterna()">
+              <label class="field">
+                <span>Clave CNIS o estatal</span>
+                <input type="text" name="claveExterna" maxlength="50" autocomplete="off"
+                  [ngModel]="claveExterna()" (ngModelChange)="actualizarClaveExterna($event)" />
+              </label>
+              <button type="submit" class="secondary-button" [disabled]="!claveExterna() || buscandoClaveExterna()">
+                {{ buscandoClaveExterna() ? 'Consultando…' : 'Buscar clave' }}
+              </button>
+            </form>
+            @if (mensajeClaveExterna()) {
+              <p class="text-sm" role="status">{{ mensajeClaveExterna() }}</p>
+            }
+            @if (claveExternaAgregada()) {
+              <button type="button" class="secondary-button justify-self-start"
+                (click)="cambiarVista('SOLICITUD')">Editar cantidad en Mi solicitud</button>
+            }
+            @if (resultadoClaveExterna(); as clave) {
+              @if (clave.estado === 'IDENTIFICADA' && !clave.perteneceUniverso && !claveExternaAgregada()) {
+                <div class="grid gap-1 text-sm">
+                  <div><strong>{{ clave.clave }}</strong> <span class="rounded bg-amber-50 px-2 py-0.5 text-amber-800">Fuera del universo</span></div>
+                  @if (clave.descripcion) { <p>{{ clave.descripcion }}</p> }
+                  @if (clave.presentacion) { <p><span [appPresentacionV2]="clave.presentacion"></span></p> }
+                  <p>{{ clave.tipoInsumo || 'Clasificación no disponible' }}</p>
+                  <p>{{ clave.cpm === null ? 'Sin CPM registrado' : 'CPM registrado para la unidad, fuera de su universo: ' + (clave.cpm | number) }}</p>
+                </div>
+                <form class="flex flex-wrap items-end gap-2" (ngSubmit)="agregarClaveExterna(cantidadExterna)">
+                  <label class="field"><span>Cantidad solicitada</span>
+                    <input #cantidadExterna type="number" min="0" max="99999" step="1" required
+                      inputmode="numeric" (keydown)="impedirCaracteresInvalidos($event)" />
+                  </label>
+                  <button type="submit" class="primary-button">Agregar a Mi solicitud</button>
+                </form>
+              }
+            }
+          </section>
+        }
 
         <div class="filters">
           <label class="field search-field"><span>Buscar clave o descripción</span><input type="search" placeholder="Ej. 010.000 o paracetamol" [ngModel]="busqueda()" (ngModelChange)="busqueda.set($event); aplicarFiltros()" /></label>
@@ -132,7 +230,7 @@
                   <td data-label="Seleccionar" class="select-column"><input type="checkbox" [checked]="estaAgregada(row.claveNormalizada) || estaSeleccionada(row.claveNormalizada)" (change)="alternarSeleccion(row, $any($event.target).checked)" [attr.aria-label]="'Seleccionar ' + row.clave" /></td>
                   <td data-label="Clave CNIS"><code>{{ row.clave }}</code></td>
                   <td data-label="Descripción" class="description"><span class="description-text" [title]="row.descripcion || ''">{{ row.descripcion || 'Sin descripción en catálogo' }}</span></td>
-                  <td data-label="Presentación">{{ row.presentacion || '—' }}</td>
+                  <td data-label="Presentación"><span [appPresentacionV2]="row.presentacion || '—'"></span></td>
                   <td data-label="Tipo"><span class="type-pill">{{ row.tipoInsumo }}</span></td>
                   <td data-label="CPM" class="numeric cpm-value">{{ row.cpm | number }}</td>
                   <td data-label="Cantidad" class="quantity-cell"><input #cantidadInput class="quantity-input" type="number" inputmode="numeric" min="0" max="99999" step="1" placeholder="Vacío" [value]="cantidadCatalogo(row.claveNormalizada)" (input)="actualizarCantidad(row, cantidadInput)" (keydown)="impedirCaracteresInvalidos($event)" (keydown.enter)="avanzarCantidad($event, $index)" [attr.aria-label]="'Cantidad solicitada para ' + row.clave" /></td>
@@ -163,12 +261,25 @@
               <tbody>
                 @for (row of miSolicitud(); track trackByClave($index, row); let index = $index) {
                   <tr [class.captured-row]="row.cantidad !== null">
-                    <td data-label="Clave CNIS"><code>{{ row.clave }}</code></td>
+                    <td data-label="Clave CNIS">
+                      <code>{{ row.clave }}</code>
+                      @if (row.fueraUniverso) { <span class="block w-fit rounded bg-amber-50 px-2 py-0.5 text-amber-800">Fuera del universo</span> }
+                      @if (row.porRevisar) { <span class="block text-amber-800">Clave por revisar</span> }
+                    </td>
                     <td data-label="Descripción" class="description"><span class="description-text" [title]="row.descripcion || ''">{{ row.descripcion || 'Sin descripción en catálogo' }}</span><small>{{ row.tipoInsumo }}</small></td>
-                    <td data-label="Presentación">{{ row.presentacion || '—' }}</td>
-                    <td data-label="CPM" class="numeric cpm-value">{{ row.cpm | number }}</td>
+                    <td data-label="Presentación"><span [appPresentacionV2]="row.presentacion || '—'"></span></td>
+                    <td data-label="CPM" class="numeric cpm-value">
+                      @if (row.cpm === null) { Sin CPM registrado }
+                      @else {
+                        {{ row.cpm | number }}
+                        @if (row.fueraUniverso) { <small class="block">Registrado fuera del universo</small> }
+                      }
+                    </td>
                     <td data-label="Cantidad" class="quantity-cell"><input #cantidadInput class="quantity-input" type="number" inputmode="numeric" min="0" max="99999" step="1" placeholder="Vacío" [value]="row.cantidad === null ? '' : row.cantidad" (input)="actualizarCantidad(row, cantidadInput)" (keydown)="impedirCaracteresInvalidos($event)" (keydown.enter)="avanzarCantidad($event, index)" [attr.aria-label]="'Cantidad solicitada para ' + row.clave" /></td>
-                    <td data-label="Excel"><span class="status-pill" [class.added]="row.cantidad !== null && row.cantidad > 0">{{ row.cantidad !== null && row.cantidad > 0 ? 'Se incluye' : 'No se exporta' }}</span></td>
+                    <td data-label="Excel">
+                      @let incluye = !row.porRevisar && row.cantidad !== null;
+                      <span class="status-pill" [class.added]="incluye">{{ incluye ? 'Se incluye' : 'No se exporta' }}</span>
+                    </td>
                     <td data-label="Acción"><button type="button" class="remove-button" (click)="quitarDeSolicitud(row)">Quitar</button></td>
                   </tr>
                 }
@@ -192,32 +303,62 @@
         <section class="review-summary" aria-label="Revisión para exportar">
           <div class="review-context">
             <span><small>Hospital</small><strong>{{ contexto().unidad?.nombre }}</strong></span>
-            <span><small>CLUES</small><strong>{{ contexto().unidad?.cluesimb || contexto().unidad?.cluessa || 'No disponible' }}</strong></span>
-            <span><small>Periodo</small><strong>{{ contexto().periodo }}</strong></span>
+            <span><small>CLUES IMSS-Bienestar</small><strong>{{ contexto().unidad?.cluesimb }}</strong></span>
+            @let periodo = periodoRevision();
+            <span aria-live="polite"><small>Periodo automático</small>
+              @if (periodo.estado === 'disponible') { <strong>{{ periodo.periodo }}</strong> }
+              @else if (periodo.estado === 'cargando') { <strong>Consultando…</strong> }
+              @else { <strong>No disponible</strong> }
+            </span>
+            <span><small>Tipo de solicitud</small><strong>Ordinaria</strong></span>
             @if (contexto().responsableCaptura) { <span><small>Responsable</small><strong>{{ contexto().responsableCaptura }}</strong></span> }
           </div>
+          @if (periodo.estado === 'error') {
+            <div class="my-2 flex flex-wrap items-center gap-2">
+              <p class="text-sm text-red-800" role="alert">No fue posible consultar el periodo automático.</p>
+              <button type="button" class="secondary-button" (click)="reintentarPeriodoRevision()">Reintentar consulta</button>
+            </div>
+          }
           <div class="metrics review-counts">
             <span><strong>{{ resumen().seleccionadas }}</strong> seleccionadas</span>
-            <span><strong>{{ resumen().positivas }}</strong> se incluirán</span>
+            <span><strong>{{ articulosExportables().length }}</strong> se incluirán</span>
             <span><strong>{{ omitidasExcel() }}</strong> se omitirán</span>
             <span><strong>{{ resumen().piezas | number }}</strong> piezas</span>
           </div>
-          <p class="export-hint">Las cantidades vacías y en cero no se incluirán en los archivos.</p>
+          <p class="export-hint">El Excel reutilizable incluye las claves verificadas con cantidad, incluso cero.</p>
+          @if (excepcionesSolicitud().length) {
+            <section class="my-3 rounded-lg border border-amber-200 bg-amber-50 p-3" aria-label="Claves excepcionales">
+              <p class="mb-2 text-sm">Las excepciones verificadas se incluyen en la lista de necesidades del Excel. El análisis operativo sólo consulta claves del universo con cantidad positiva.</p>
+              <ul class="grid gap-2 text-sm">
+                @for (row of excepcionesSolicitud(); track row.claveNormalizada) {
+                  <li class="flex flex-wrap items-baseline gap-x-2">
+                    <strong>{{ row.clave }}</strong>
+                    @if (row.fueraUniverso) { <span class="font-semibold text-amber-800">Fuera del universo</span> }
+                    @if (row.porRevisar) { <span class="font-semibold text-amber-800">Clave por revisar</span> }
+                    @if (row.descripcion) { <span>{{ row.descripcion }}</span> }
+                    <span>Cantidad: {{ row.cantidad === null ? 'Sin captura' : row.cantidad }}</span>
+                    <span>{{ row.cpm === null ? 'Sin CPM registrado' : 'CPM registrado: ' + (row.cpm | number) }}</span>
+                  </li>
+                }
+              </ul>
+            </section>
+          }
           <div class="selection-bar export-action">
             @if (!simulacionCompletada()) {
               <p>Modo de prueba: no se enviará ni registrará ninguna solicitud.</p>
-              <button type="button" class="primary-button" (click)="simularEnvio()" [disabled]="articulosExportables().length === 0 || simulandoEnvio()">
+              <button type="button" class="secondary-button" (click)="simularEnvio()" [disabled]="articulosAnalizables().length === 0 || simulandoEnvio()">
                 {{ simulandoEnvio() ? 'Enviando solicitud (sandbox)…' : 'Simular envío' }}
               </button>
             } @else {
               <p><strong>Simulación completada.</strong> No se envió ni registró ninguna solicitud.</p>
               <div class="title-block">
                 <button type="button" class="secondary-button" (click)="verExcelInterno()" [disabled]="descargandoExcelInterno() || descargandoExcel()">{{ descargandoExcelInterno() ? 'Generando copia interna…' : 'Ver Excel interno' }}</button>
-                <button type="button" class="primary-button" (click)="descargarExcel()" [disabled]="descargandoExcel() || descargandoExcelInterno()">{{ descargandoExcel() ? 'Generando Excel…' : 'Descargar Excel' }}</button>
               </div>
             }
+            <button type="button" class="primary-button" (click)="descargarExcel()"
+              [disabled]="!articulosExportables().length || descargandoExcel() || descargandoExcelInterno()">{{ descargandoExcel() ? 'Generando Excel…' : 'Descargar Excel' }}</button>
           </div>
-          @if (articulosExportables().length === 0) { <p class="export-hint">Captura al menos una cantidad mayor que cero para habilitar la simulación.</p> }
+          @if (articulosAnalizables().length === 0) { <p class="export-hint">La simulación requiere al menos una clave del universo con cantidad mayor que cero.</p> }
           @if (errorExcel()) { <p class="export-error" role="alert">{{ errorExcel() }}</p> }
         </section>
       </section>

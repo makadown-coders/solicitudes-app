@@ -23,8 +23,8 @@ export class SolicitudesV2ExcelService {
   }
 
   private async generarBuffer(contexto: SolicitudV2Contexto, articulos: SolicitudV2Renglon[], analisis: SolicitudV2AnalisisOperativo | null): Promise<ArrayBuffer> {
-    const exportables = articulos.filter(item => item.cantidad !== null && item.cantidad > 0);
-    if (!exportables.length) throw new Error('No hay cantidades positivas para preparar.');
+    const exportables = articulos.filter(item => !item.porRevisar && item.cantidad !== null);
+    if (!exportables.length) throw new Error('No hay claves verificadas con cantidad para preparar.');
     const workbook = new ExcelJS.Workbook();
     const generadoEn = new Date();
     const clues = contexto.unidad?.cluesimb || contexto.unidad?.cluessa || 'No disponible';
@@ -41,17 +41,21 @@ export class SolicitudesV2ExcelService {
     lista.addRow(['Generado', generadoEn.toLocaleString('es-MX')]);
     lista.addRow(['Aclaración', 'Este archivo fue generado localmente desde el sandbox Solicitudes V2.']);
     lista.addRow([]);
-    lista.addRow(['Clave', 'Descripción', 'Presentación', 'Cantidad']);
+    lista.addRow(['Clave CNIS', 'Descripción', 'Presentación', 'Cantidad', 'Condición en el universo']);
     exportables.forEach(item => {
-      const row = lista.addRow([item.clave, item.descripcion ?? '', item.presentacion ?? '', item.cantidad]);
+      const row = lista.addRow([item.clave, item.descripcion ?? '', item.presentacion ?? '', item.cantidad,
+        item.fueraUniverso ? 'Fuera del universo' : 'Dentro del universo']);
       row.getCell(1).numFmt = '@'; row.getCell(4).numFmt = '0';
       row.alignment = { vertical: 'top', wrapText: true };
     });
-    this.estilizarTituloYEncabezado(lista, 10, 4);
-    lista.columns = [{ width: 22 }, { width: 64 }, { width: 34 }, { width: 14 }];
+    this.estilizarTituloYEncabezado(lista, 10, 5);
+    lista.columns = [{ width: 22 }, { width: 64 }, { width: 34 }, { width: 14 }, { width: 28 }];
     lista.views = [{ state: 'frozen', ySplit: 10 }];
-    lista.autoFilter = { from: 'A10', to: 'D10' };
-    if (analisis) this.agregarAnalisisOperativo(workbook, exportables, generadoEn, analisis);
+    lista.autoFilter = { from: 'A10', to: 'E10' };
+    if (analisis) {
+      this.agregarAnalisisOperativo(workbook,
+        exportables.filter(item => !item.fueraUniverso && item.cantidad! > 0), generadoEn, analisis);
+    }
     return await workbook.xlsx.writeBuffer() as ArrayBuffer;
   }
 

@@ -113,6 +113,28 @@
           </label>
         </div>
       </section>
+      <section class="mb-4 border-b pb-4" aria-labelledby="titulo-config-segundo-nivel">
+        <p class="text-xs font-semibold uppercase tracking-wide text-green-700">Segundo Nivel</p>
+        <div class="mt-2 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <label id="titulo-config-segundo-nivel" for="recepcion-solicitudes-v2" class="font-medium">
+              Recepción de Solicitudes V2
+            </label>
+            <p id="ayuda-config-segundo-nivel" class="text-xs text-gray-500">
+              El cierre global prevalece sobre las excepciones por CLUES. Este control no activa el registro ni el envío.
+            </p>
+          </div>
+          <label class="switch" [class.switch--disabled]="togglesDisabled()">
+            <input id="recepcion-solicitudes-v2" type="checkbox" class="switch__input" role="switch"
+              aria-labelledby="titulo-config-segundo-nivel" aria-describedby="ayuda-config-segundo-nivel"
+              [disabled]="togglesDisabled() || saving()"
+              [checked]="flagValue('SEGUNDO_NIVEL_SOLICITUDES_V2_ENABLED')"
+              (change)="onToggle('SEGUNDO_NIVEL_SOLICITUDES_V2_ENABLED', $event)" />
+            <span class="switch__track" aria-hidden="true"></span>
+            <span class="switch__thumb" aria-hidden="true"></span>
+          </label>
+        </div>
+      </section>
     }
 
     <div class="flex items-center justify-between py-2">

@@ -11,6 +11,13 @@ export class FeatureFlagsService {
     private http = inject(HttpClient);
     private base = environment.apiUrl + '/solicitudes-config';
 
+    consultarRecepcionSolicitudesV2(cluesimb: string) {
+        return this.http.get<{ ok: boolean; flags: EffectiveFlags }>(`${this.base}/effective`, {
+            params: { cluesimb, nivel: 'SEGUNDO_NIVEL', modo: 'solicitudes-v2' },
+            headers: { 'X-Skip-Loader': 'true' },
+        });
+    }
+
     async getEffective(params: { cluesimb?: string; nivel?: Nivel }): Promise<EffectiveFlags> {
         let httpParams = new HttpParams();
         if (params.cluesimb) httpParams = httpParams.set('cluesimb', params.cluesimb);
