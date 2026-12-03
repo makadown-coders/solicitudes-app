@@ -57,3 +57,22 @@ export interface SolicitudV2AnalisisOperativo {
   snapshotExistencias: string | null;
   data: SolicitudV2AnalisisRenglon[];
 }
+
+export type ContenidoRegistroV2 = {
+  unidadId: number;
+  cluesimb: string;
+  capturista?: string;
+  articulos: ReadonlyArray<Readonly<{ clave: string; cantidad: number }>>;
+};
+
+export type SolicitudV2PayloadRegistro = Readonly<ContenidoRegistroV2 & { operacionId: string }>;
+
+export interface SolicitudV2ResultadoRegistro {
+  estado: 'REGISTRADA';
+  folio: string;
+  operacionId: string;
+  reutilizada: boolean;
+  entrega?: { estado: 'ACEPTADA_HTTP' | 'OMITIDA_REGISTRO_REUTILIZADO' | 'ERROR_LECTURA' | 'DATOS_INCONSISTENTES'
+    | 'ERROR_EXCEL' | 'RECHAZADA_HTTP' | 'TIMEOUT' | 'INCIERTA' | 'DESTINO_NO_CONFIGURADO' | 'ERROR_PREPARACION_TRANSPORTE' };
+  archivoHospital?: { nombreArchivo: string; contenidoBase64: string } | null;
+}

@@ -1,5 +1,5 @@
 import * as ExcelJS from 'exceljs';
-import type { SolicitudV2AnalisisOperativo, SolicitudV2Contexto, SolicitudV2Renglon } from './solicitudes-v2.model';
+import type { SolicitudV2AnalisisOperativo, SolicitudV2ClaveInstitucional, SolicitudV2Contexto, SolicitudV2Renglon } from './solicitudes-v2.model';
 
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const VERDE = 'FF006B5F';
@@ -20,6 +20,58 @@ export class SolicitudesV2ExcelService {
 
   generarExcelOperativo(contexto: SolicitudV2Contexto, articulos: SolicitudV2Renglon[], analisis: SolicitudV2AnalisisOperativo): Promise<ArrayBuffer> {
     return this.generarBuffer(contexto, articulos, analisis);
+  }
+
+  async generarExcelInstitucional(
+    contexto: SolicitudV2Contexto,
+    cluesimb: string,
+    articulos: ReadonlyArray<{ clave: string; cantidad: number; ficha: SolicitudV2ClaveInstitucional }>,
+    soloHospital = false,
+  ): Promise<ArrayBuffer> {
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = 'Solicitudes V2';
+    workbook.created = new Date();
+    const solicitud = workbook.addWorksheet('Solicitud');
+    solicitud.addRows([
+      ['SOLICITUD DE INSUMOS · SEGUNDO NIVEL'],
+      ['Documento', 'Vista previa'],
+      ['Hospital', contexto.unidad?.nombre],
+      ['CLUES IMSS-Bienestar', cluesimb],
+      ['Periodo', contexto.periodo],
+      ['Tipo de solicitud', contexto.tipoPedido],
+    ]);
+    if (contexto.responsableCaptura) solicitud.addRow(['Capturista', contexto.responsableCaptura]);
+    solicitud.addRow([]);
+    const encabezado = solicitud.addRow(['Clave CNIS', 'Descripción', 'Presentación', 'Cantidad solicitada']).number;
+
+    const analisis = soloHospital ? null : workbook.addWorksheet('ANÁLISIS INTERNO');
+    analisis?.addRow(['ANÁLISIS INTERNO']);
+    analisis?.addRow(['Generado', this.formatearFechaPacifico(workbook.created)]);
+    analisis?.addRow(['Clave CNIS', 'Cantidad solicitada', 'Clasificación institucional', 'Pertenencia al universo', 'CPM']);
+    const filas = [...articulos].sort((a, b) => a.clave.localeCompare(b.clave, 'es-MX'));
+    for (const { clave, cantidad, ficha } of filas) {
+      const fila = solicitud.addRow([clave, ficha.descripcion ?? '', ficha.presentacion ?? '', cantidad]);
+      fila.alignment = { vertical: 'top', wrapText: true };
+      analisis?.addRow([
+        clave, cantidad, ficha.tipoInsumo ?? 'Sin clasificación registrada',
+        ficha.perteneceUniverso ? 'Dentro del universo' : 'Fuera del universo',
+        ficha.cpm ?? 'Sin CPM registrado',
+      ]);
+    }
+
+    this.estilizarTituloYEncabezado(solicitud, encabezado, 4);
+    solicitud.columns = [{ width: 24, style: { numFmt: '@' } }, { width: 62 }, { width: 38 },
+      { width: 24, style: { numFmt: '0' } }];
+    solicitud.views = [{ state: 'frozen', ySplit: encabezado }];
+    solicitud.autoFilter = { from: `A${encabezado}`, to: `D${encabezado}` };
+    if (analisis) {
+      this.estilizarTituloYEncabezado(analisis, 3, 5);
+      analisis.columns = [{ width: 24, style: { numFmt: '@' } }, { width: 24, style: { numFmt: '0' } },
+        { width: 44 }, { width: 30 }, { width: 25 }];
+      analisis.views = [{ state: 'frozen', ySplit: 3 }];
+      analisis.autoFilter = { from: 'A3', to: 'E3' };
+    }
+    return await workbook.xlsx.writeBuffer() as ArrayBuffer;
   }
 
   private async generarBuffer(contexto: SolicitudV2Contexto, articulos: SolicitudV2Renglon[], analisis: SolicitudV2AnalisisOperativo | null): Promise<ArrayBuffer> {
@@ -155,12 +207,14 @@ export class SolicitudesV2ExcelService {
     return fila.existenciaAzm + fila.existenciaAzt + fila.existenciaAze;
   }
 
-  descargar(buffer: ArrayBuffer, contexto: SolicitudV2Contexto, tipo: 'USUARIO' | 'INTERNO'): void {
+  descargar(buffer: ArrayBuffer, contexto: SolicitudV2Contexto, tipo: 'USUARIO' | 'INTERNO' | 'INSTITUCIONAL'): void {
     const clues = contexto.unidad?.cluesimb || contexto.unidad?.cluessa || 'SIN-CLUES';
     const identificador = `${clues}-${contexto.periodo}`.replace(/[^A-Z0-9_-]/gi, '_');
     const url = URL.createObjectURL(new Blob([buffer], { type: XLSX_MIME }));
     const enlace = document.createElement('a'); enlace.href = url;
-    enlace.download = tipo === 'USUARIO' ? `Necesidades-SANDBOX-V2-${identificador}.xlsx` : `Necesidades-INTERNO-SANDBOX-V2-${identificador}.xlsx`;
+    const prefijos = { USUARIO: 'Necesidades-SANDBOX-V2', INTERNO: 'Necesidades-INTERNO-SANDBOX-V2',
+      INSTITUCIONAL: 'Vista-previa-Solicitud-Segundo-Nivel' };
+    enlace.download = `${prefijos[tipo]}-${identificador}.xlsx`;
     enlace.click(); setTimeout(() => URL.revokeObjectURL(url), 0);
   }
 

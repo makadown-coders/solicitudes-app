@@ -1,12 +1,16 @@
 import { HttpClient } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
 import { environment } from '../../../environments/environment';
-import { SolicitudV2AnalisisOperativo, SolicitudV2ClaveInstitucional, SolicitudV2Renglon } from './solicitudes-v2.model';
+import { SolicitudV2AnalisisOperativo, SolicitudV2ClaveInstitucional, SolicitudV2Renglon, SolicitudV2PayloadRegistro, SolicitudV2ResultadoRegistro } from './solicitudes-v2.model';
 
 @Injectable({ providedIn: 'root' })
 export class SolicitudesV2OperativoService {
   private readonly http = inject(HttpClient);
   private readonly baseUrl = `${environment.apiUrl}/abasto/universos`;
+
+  registrar(payload: SolicitudV2PayloadRegistro) {
+    return this.http.post<SolicitudV2ResultadoRegistro>(`${environment.apiUrl}/solicitudes/segundo-nivel/registrar`, payload);
+  }
 
   consultarPeriodoActual() {
     return this.http.get<{ periodo: string }>(`${environment.apiUrl}/solicitudes/segundo-nivel/periodo-actual`, {

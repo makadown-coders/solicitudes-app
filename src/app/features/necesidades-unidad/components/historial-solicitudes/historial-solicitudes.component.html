@@ -1,0 +1,114 @@
+<button type="button" class="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-sm font-semibold text-emerald-800 hover:bg-emerald-100 focus-visible:outline-2"
+  aria-haspopup="dialog" (click)="abrir()">
+  <lucide-angular [img]="iconoHistorial" class="size-4 shrink-0" aria-hidden="true" />
+  Solicitudes anteriores
+</button>
+
+<dialog #dialogo aria-labelledby="titulo-historial-primer-nivel" aria-describedby="descripcion-historial-primer-nivel"
+  class="m-auto w-[calc(100%-1.5rem)] max-w-3xl overflow-hidden rounded-2xl bg-white text-slate-900 shadow-2xl backdrop:bg-slate-950/50"
+  (close)="alCerrar()">
+  <section class="flex max-h-[88dvh] min-w-0 flex-col">
+    <header class="shrink-0 border-b border-slate-200 p-4 sm:p-5">
+      <div class="flex items-start justify-between gap-3">
+        <h2 id="titulo-historial-primer-nivel" class="text-xl font-bold">Solicitudes anteriores</h2>
+        <button type="button" autofocus class="rounded-lg bg-slate-100 px-3 py-2 text-sm font-semibold hover:bg-slate-200 focus-visible:outline-2"
+          (click)="cerrar()">Cerrar</button>
+      </div>
+      <p id="descripcion-historial-primer-nivel" class="mt-1 break-words text-sm text-slate-600">{{ unidad() }} · CLUES {{ clues() }}</p>
+      @if (!seleccion()) {
+        <label class="mt-3 block text-sm font-semibold">
+          Periodo
+          <select class="ml-2 max-w-full rounded-md border border-slate-300 px-2 py-1" [value]="periodo()"
+            [disabled]="cargando()" (change)="filtrar($any($event.target).value)">
+            <option value="">Todos los periodos</option>
+            @for (opcion of lista()?.periodos ?? []; track opcion) { <option [value]="opcion">{{ opcion }}</option> }
+          </select>
+        </label>
+      } @else {
+        <button type="button" class="mt-3 rounded px-1 text-sm font-semibold text-emerald-800 hover:underline focus-visible:outline-2"
+          (click)="volver()">Volver al listado</button>
+      }
+    </header>
+
+    <div class="min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5">
+      @if (errorDescarga()) {
+        <p class="mb-3 rounded-lg bg-rose-50 p-3 text-sm text-rose-900" role="alert">{{ errorDescarga() }}</p>
+      }
+      @if (cargando()) {
+        <p role="status" class="text-sm text-slate-600">{{ seleccion() ? 'Cargando detalle…' : 'Cargando solicitudes…' }}</p>
+      } @else if (error()) {
+        <p class="rounded-lg bg-rose-50 p-3 text-sm text-rose-900" role="alert">{{ error() }}</p>
+        <button type="button" class="mt-2 rounded px-1 text-sm font-semibold text-emerald-800 hover:underline focus-visible:outline-2"
+          (click)="reintentar()">Reintentar</button>
+      } @else if (detalle(); as datos) {
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 class="font-bold">Detalle de la solicitud</h3>
+            <p class="mt-1 break-all text-sm">Folio {{ datos.folio }}</p>
+            <p class="text-sm text-slate-600">{{ datos.periodo || 'Periodo sin registrar' }} · {{ datos.fechaRegistro | date:'dd/MM/yyyy HH:mm' }}</p>
+          </div>
+          <button type="button" class="min-h-9 rounded-lg border border-emerald-700 bg-white px-3 text-sm font-semibold text-emerald-800 hover:bg-emerald-50 disabled:opacity-50 focus-visible:outline-2"
+            [disabled]="descargandoFolio() === datos.folio"
+            [attr.aria-label]="'Descargar Excel del folio ' + datos.folio"
+            (click)="descargarExcel(datos)">
+            {{ descargandoFolio() === datos.folio ? 'Preparando Excel...' : 'Descargar Excel' }}
+          </button>
+        </div>
+        <p class="my-2 text-sm text-slate-600">Las descripciones y presentaciones corresponden al catálogo actual.</p>
+        <ul class="divide-y divide-slate-200">
+          @for (articulo of datos.articulos; track articulo.id) {
+            <li class="flex flex-wrap justify-between gap-x-4 gap-y-1 py-3 text-sm">
+              <div class="min-w-0 break-words">
+                <p class="font-semibold">{{ articulo.clave }}</p>
+                @if (articulo.descripcion) { <p>{{ articulo.descripcion }}</p> }
+                @if (articulo.presentacion) { <p class="text-slate-600">{{ articulo.presentacion }}</p> }
+                @for (seccion of articulo.origenes; track seccion) { <span class="mr-2 text-xs text-emerald-800">{{ origen[seccion] }}</span> }
+              </div>
+              <strong>Cantidad: {{ articulo.cantidad }}</strong>
+            </li>
+          }
+        </ul>
+      } @else {
+        <ul class="divide-y divide-slate-200">
+          @for (item of lista()?.items ?? []; track item.folio) {
+            <li class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3 text-sm first:pt-0">
+              <div class="grid min-w-0 gap-0.5">
+                <span class="font-semibold">{{ item.fechaRegistro | date:'dd/MM/yyyy HH:mm' }} · {{ item.periodo || 'Periodo sin registrar' }}</span>
+                <span class="break-all text-xs text-slate-600">Folio {{ item.folio }}</span>
+                <span>{{ item.totalClaves }} {{ item.totalClaves === 1 ? 'clave' : 'claves' }} @if (item.totalPiezas !== null) { · {{ item.totalPiezas }} piezas }</span>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <button type="button" class="min-h-9 rounded-lg bg-emerald-50 px-3 font-semibold text-emerald-800 hover:bg-emerald-100 focus-visible:outline-2"
+                  [attr.aria-label]="'Ver detalle del folio ' + item.folio" (click)="consultarDetalle(item)">Ver detalle</button>
+                <button type="button" class="min-h-9 rounded-lg border border-emerald-700 bg-white px-3 font-semibold text-emerald-800 hover:bg-emerald-50 disabled:opacity-50 focus-visible:outline-2"
+                  [disabled]="descargandoFolio() === item.folio"
+                  [attr.aria-label]="'Descargar Excel del folio ' + item.folio"
+                  (click)="descargarExcel(item)">
+                  {{ descargandoFolio() === item.folio ? 'Preparando Excel...' : 'Descargar Excel' }}
+                </button>
+              </div>
+            </li>
+          } @empty {
+            <li class="text-sm text-slate-600">No existen solicitudes registradas para {{ periodo() || 'esta unidad' }}.</li>
+          }
+        </ul>
+      }
+    </div>
+
+    @if (!seleccion() && !error() && lista(); as resultado) {
+      @if (paginas() > 1) {
+        <nav class="flex shrink-0 flex-wrap justify-center gap-2 border-t border-slate-200 p-3 text-sm" aria-label="Paginación de solicitudes anteriores">
+          <button type="button" class="rounded bg-slate-100 px-2 py-1 hover:bg-slate-200 disabled:opacity-50" [disabled]="cargando() || resultado.page === 1" (click)="listar(1)">Primero</button>
+          <button type="button" class="rounded bg-slate-100 px-2 py-1 hover:bg-slate-200 disabled:opacity-50" [disabled]="cargando() || resultado.page === 1" (click)="listar(resultado.page - 1)">Anterior</button>
+          <label class="inline-flex items-center gap-1">Página
+            <input #pagina type="number" class="w-16 rounded border border-slate-300 px-1" [value]="resultado.page" min="1" [max]="paginas()"
+              [disabled]="cargando()" (change)="pagina.validity.valid && pagina.valueAsNumber >= 1 ? listar(pagina.valueAsNumber) : pagina.value = '' + resultado.page" />
+            de {{ paginas() }}
+          </label>
+          <button type="button" class="rounded bg-slate-100 px-2 py-1 hover:bg-slate-200 disabled:opacity-50" [disabled]="cargando() || resultado.page >= paginas()" (click)="listar(resultado.page + 1)">Siguiente</button>
+          <button type="button" class="rounded bg-slate-100 px-2 py-1 hover:bg-slate-200 disabled:opacity-50" [disabled]="cargando() || resultado.page >= paginas()" (click)="listar(paginas())">Último</button>
+        </nav>
+      }
+    }
+  </section>
+</dialog>

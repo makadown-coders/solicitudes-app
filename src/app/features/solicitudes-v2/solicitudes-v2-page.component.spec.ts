@@ -1,5 +1,7 @@
+import { HttpErrorResponse } from '@angular/common/http';
+import { environment } from '../../../environments/environment';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { of, throwError } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 import * as XLSX from 'xlsx';
 import { UnidadesService } from '../../services/unidades.service';
 import { FeatureFlagsService } from '../../services/feature-flags.service';
@@ -11,7 +13,7 @@ import { leerPrecargaV2 } from './solicitudes-v2-precarga';
 
 describe('Identificación en Solicitudes V2', () => {
   const borradorKey = 'solicitudes-v2:borrador:2027:v1';
-  const unidad = { id: 173, nombre: 'Hospital General de Ensenada', cluesimb: 'BCIMB000010' };
+  const unidad = { id: 173, nombre: 'Hospital General de Ensenada', cluesimb: 'BCIMB000010', cluessa: 'BCSSA000010' };
   const clave = {
     clave: '010.000.0022.00', descripcion: 'Insumo de prueba', tipoInsumo: 'Medicamento',
     presentacion: 'FRASCO 10.5 ML / 5 ML.',
@@ -24,8 +26,11 @@ describe('Identificación en Solicitudes V2', () => {
   let fixture: ComponentFixture<SolicitudesV2PageComponent>;
   let componente: SolicitudesV2PageComponent;
   let listarClaves: jasmine.Spy;
+  let listarUnidades: jasmine.Spy;
+  let cargarDirectorio: jasmine.Spy;
   let consultarClave: jasmine.Spy;
   let consultarPeriodoActual: jasmine.Spy;
+  let registrar: jasmine.Spy;
   let consultarRecepcionSolicitudesV2: jasmine.Spy;
 
   beforeEach(() => {
@@ -33,16 +38,21 @@ describe('Identificación en Solicitudes V2', () => {
     listarClaves = jasmine.createSpy().and.returnValue(of({
       unidad, data: [clave], pagination: { total: 1, totalPages: 1 },
     }));
-    consultarClave = jasmine.createSpy();
+    listarUnidades = jasmine.createSpy().and.returnValue(of({ data: [unidad] }));
+    cargarDirectorio = jasmine.createSpy().and.returnValue(of(directorio));
+    consultarClave = jasmine.createSpy().and.callFake((_unidad, codigo: string) => of({
+      clave: codigo, estado: 'IDENTIFICADA',
+    }));
+    registrar = jasmine.createSpy();
     consultarPeriodoActual = jasmine.createSpy().and.returnValue(of({ periodo: 'Diciembre 2026' }));
     consultarRecepcionSolicitudesV2 = jasmine.createSpy().and.returnValue(of({ ok: true, flags: {} }));
     TestBed.configureTestingModule({
       imports: [SolicitudesV2PageComponent],
       providers: [
-        { provide: UnidadesService, useValue: { load: () => of(directorio) } },
+        { provide: UnidadesService, useValue: { load: cargarDirectorio } },
         { provide: FeatureFlagsService, useValue: { consultarRecepcionSolicitudesV2 } },
-        { provide: UniversosAbastoService, useValue: { listarUnidades: () => of({ data: [unidad] }), listarClaves } },
-        { provide: SolicitudesV2OperativoService, useValue: { consultarClave, consultarPeriodoActual } },
+        { provide: UniversosAbastoService, useValue: { listarUnidades, listarClaves } },
+        { provide: SolicitudesV2OperativoService, useValue: { consultarClave, consultarPeriodoActual, registrar } },
       ],
     });
     fixture = TestBed.createComponent(SolicitudesV2PageComponent);
@@ -52,16 +62,255 @@ describe('Identificación en Solicitudes V2', () => {
 
   afterEach(() => localStorage.removeItem(borradorKey));
 
-  it('resuelve el nombre y el ID del backend y conserva cantidades entre las tres vistas', async () => {
-    expect(fixture.nativeElement.querySelector('.context-grid select')).toBeNull();
-    componente.actualizarClues(' bcimb000010 ');
-    await componente.identificarUnidad();
+  async function recargarRuta(borradorGuardado?: string): Promise<void> {
+    if (borradorGuardado === undefined) fixture.detectChanges();
+    fixture.destroy();
+    if (borradorGuardado !== undefined) localStorage.setItem(borradorKey, borradorGuardado);
+    fixture = TestBed.createComponent(SolicitudesV2PageComponent);
+    componente = fixture.componentInstance;
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('input[readonly]').value).toBe(unidad.nombre);
+    await fixture.whenStable();
+    fixture.detectChanges();
+  }
+
+  it('restaura una unidad identificada y su capturista antes de descargar el catálogo', async () => {
+    componente.actualizarClues(unidad.cluesimb);
+    await componente.identificarUnidad();
+    componente.actualizarResponsable('Ana');
+    await recargarRuta();
+    expect(componente.contexto().unidad?.id).toBe(unidad.id);
+    expect(componente.contexto().responsableCaptura).toBe('Ana');
+    expect(componente.contextoValido()).toBeTrue();
+    expect(listarClaves).not.toHaveBeenCalled();
+    expect(cargarDirectorio).toHaveBeenCalledTimes(2);
+    expect(listarUnidades).toHaveBeenCalledTimes(2);
+  });
+
+  it('recupera por ID un borrador anterior sin CLUES guardada y conserva una cantidad pendiente', async () => {
+    await recargarRuta(JSON.stringify({
+      version: 1, unidadId: unidad.id, periodo: '', responsableCaptura: 'Ana',
+      solicitud: [{ claveNormalizada: clave.clave, cantidad: null }],
+      seleccionCatalogo: [clave.clave], vista: 'SOLICITUD',
+    }));
+    expect(componente.contexto().unidad?.cluesimb).toBe(unidad.cluesimb);
+    expect(componente.vista()).toBe('SOLICITUD');
+    expect(componente.miSolicitud()[0].cantidad).toBeNull();
+    expect(componente.seleccionCatalogo().has(clave.clave)).toBeTrue();
+    expect(listarClaves).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem(borradorKey)).toContain(unidad.cluesimb);
+  });
+
+  it('restaura Catálogo y omite su descarga al reabrir Mi solicitud o Revisión con los renglones locales', async () => {
+    await abrirCatalogo();
+    componente.actualizarCantidad(componente.renglones()[0], cantidad('0'));
+    await recargarRuta();
+    expect(componente.vista()).toBe('CATALOGO');
+    expect(componente.miSolicitud()[0].cantidad).toBe(0);
+    expect(listarClaves).toHaveBeenCalledTimes(2);
+
+    consultarComo('160.000.0001');
+    await componente.buscarClaveExterna();
+    componente.agregarClaveExterna(cantidad('14'));
+    await recargarRuta();
+    expect(componente.vista()).toBe('SOLICITUD');
+    expect(componente.miSolicitud().map(row => [row.clave, row.cantidad])).toEqual([
+      [clave.clave, 0], ['160.000.0001', 14],
+    ]);
+    expect(componente.miSolicitud()[1].fueraUniverso).toBeTrue();
+    expect(listarClaves).toHaveBeenCalledTimes(2);
+
+    componente.cambiarVista('REVISION');
+    fixture.detectChanges();
+    const operacionId = componente.payloadRegistro()!.operacionId;
+    await recargarRuta();
+    expect(componente.vista()).toBe('REVISION');
+    expect(componente.payloadRegistro()?.operacionId).toBe(operacionId);
+    expect(listarClaves).toHaveBeenCalledTimes(2);
+
+    componente.cambiarVista('CATALOGO');
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(listarClaves).toHaveBeenCalledTimes(3);
+    expect(componente.vista()).toBe('CATALOGO');
+    expect(componente.miSolicitud().map(row => row.cantidad)).toEqual([0, 14]);
+  });
+
+  it('conserva el borrador ante fallos de directorio, identidad inconsistente o JSON dañado', async () => {
+    await abrirCatalogo();
+    componente.actualizarCantidad(componente.renglones()[0], cantidad('12'));
+    fixture.detectChanges();
+    const original = localStorage.getItem(borradorKey)!;
+    cargarDirectorio.and.returnValue(throwError(() => new Error('Sin conexión')));
+    await recargarRuta();
+    expect(componente.avisoRestauracion()).toContain('sigue guardado');
+    expect(localStorage.getItem(borradorKey)).toBe(original);
+    cargarDirectorio.and.returnValue(of(directorio));
+    await componente.restaurarSesion();
+    expect(componente.miSolicitud()[0].cantidad).toBe(12);
+
+    const inconsistente = JSON.stringify({ ...JSON.parse(original), cluesimb: 'BCIMB999999' });
+    await recargarRuta(inconsistente);
+    expect(componente.avisoRestauracion()).toContain('ya no coincide');
+    expect(localStorage.getItem(borradorKey)).toBe(inconsistente);
+
+    await recargarRuta('{borrador roto');
+    expect(componente.avisoRestauracion()).toContain('dañado');
+    expect(localStorage.getItem(borradorKey)).toBe('{borrador roto');
+  });
+
+  it('al cancelar otro hospital restaura el original y al confirmar separa cantidades y operación', async () => {
+    const otra = { ...unidad, id: 174, cluesimb: 'BCIMB000012', nombre: 'Otro hospital' };
+    listarUnidades.and.returnValue(of({ data: [unidad, otra] }));
+    await abrirCatalogo();
+    componente.actualizarCantidad(componente.renglones()[0], cantidad('18'));
+    componente.cambiarVista('REVISION');
+    fixture.detectChanges();
+    const operacionId = componente.payloadRegistro()!.operacionId;
+    const confirmar = spyOn(window, 'confirm').and.returnValue(false);
+    const elegirOtraUnidad = async () => {
+      componente.volverAIdentificacion();
+      componente.actualizarClues(otra.cluesimb);
+      await componente.identificarUnidad();
+      await componente.cargarUniverso();
+      fixture.detectChanges();
+    };
+    await elegirOtraUnidad();
+    expect(componente.contexto().unidad?.id).toBe(unidad.id);
+    expect(componente.miSolicitud()[0].cantidad).toBe(18);
+    expect(componente.payloadRegistro()?.operacionId).toBe(operacionId);
+    confirmar.and.returnValue(true);
+    await elegirOtraUnidad();
+    expect(componente.contexto().unidad?.id).toBe(otra.id);
+    expect(componente.miSolicitud()).toEqual([]);
+    expect(localStorage.getItem(borradorKey)).not.toContain(operacionId);
+  });
+
+  for (const vista of ['CATALOGO', 'SOLICITUD', 'REVISION'] as const) {
+    it(`limpia desde ${vista} y conserva el hospital y el catálogo`, async () => {
+      await abrirCatalogo();
+      componente.actualizarResponsable('Ana');
+      const primera = componente.renglones()[0];
+      componente.miSolicitud.set([
+        { ...primera, cantidad: 7 },
+        { ...primera, cantidad: 0, clave: '160.000.0001', claveNormalizada: '160.000.0001', fueraUniverso: true },
+        { ...primera, cantidad: null, clave: '010.000.0099', claveNormalizada: '010.000.0099' },
+      ]);
+      componente.seleccionCatalogo.set(new Set([primera.claveNormalizada]));
+      componente.cambiarVista(vista);
+      fixture.detectChanges();
+      const raiz = fixture.nativeElement as HTMLElement;
+      const boton = [...raiz.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Limpiar captura')!;
+      expect(boton.disabled).toBeFalse();
+      const confirmar = spyOn(window, 'confirm').and.returnValue(true);
+      boton.click();
+
+      expect(confirmar).toHaveBeenCalledWith(jasmine.stringMatching(/3 claves seleccionadas.*perderán las cantidades/));
+      expect(componente.miSolicitud()).toEqual([]);
+      expect(componente.seleccionCatalogo().size).toBe(0);
+      expect(componente.vista()).toBe('CATALOGO');
+      expect(componente.contexto().unidad?.id).toBe(unidad.id);
+      expect(componente.contexto().responsableCaptura).toBe('Ana');
+      expect(listarClaves).toHaveBeenCalledTimes(1);
+      expect(registrar).not.toHaveBeenCalled();
+      const guardado = JSON.parse(localStorage.getItem(borradorKey)!);
+      expect(guardado.solicitud).toEqual([]);
+      expect(guardado.seleccionCatalogo).toEqual([]);
+      expect(guardado.operacion).toBeUndefined();
+    });
+  }
+
+  it('permite cancelar sin cambios y descarta la operación preparada al confirmar incluso tras F5', async () => {
+    await abrirCatalogo();
+    componente.actualizarCantidad(componente.renglones()[0], cantidad('7'));
+    componente.cambiarVista('REVISION');
+    fixture.detectChanges();
+    const operacionId = componente.payloadRegistro()!.operacionId;
+    const confirmar = spyOn(window, 'confirm').and.returnValue(false);
+    const guardado = localStorage.getItem(borradorKey);
+    componente.limpiarCaptura();
+    expect(localStorage.getItem(borradorKey)).toBe(guardado);
+    expect(componente.payloadRegistro()?.operacionId).toBe(operacionId);
+    expect(componente.vista()).toBe('REVISION');
+    confirmar.and.returnValue(true);
+    componente.limpiarCaptura();
+    expect(localStorage.getItem(borradorKey)).not.toContain(operacionId);
+    await recargarRuta();
+    expect(componente.contexto().unidad?.cluesimb).toBe(unidad.cluesimb);
+    expect(componente.vista()).toBe('CATALOGO');
+    expect(componente.miSolicitud()).toEqual([]);
+    expect(componente.payloadRegistro()).toBeNull();
+  });
+
+  it('bloquea la limpieza de un registro incierto, incluso al editar y después de recargar', async () => {
+    consultarRecepcionSolicitudesV2.and.returnValue(of({
+      ok: true, flags: { SEGUNDO_NIVEL_SOLICITUDES_V2_ENABLED: true },
+    }));
+    await abrirCatalogo();
+    componente.actualizarCantidad(componente.renglones()[0], cantidad('7'));
+    componente.cambiarVista('REVISION');
+    fixture.detectChanges();
+    expect(componente.enProduccion).toBeTrue();
+    const operacionId = componente.payloadRegistro()!.operacionId;
+    const confirmar = spyOn(window, 'confirm').and.returnValue(true);
+    registrar.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
+    await componente.confirmarSolicitud();
+    expect(JSON.parse(localStorage.getItem(borradorKey)!).registroPendiente).toBeTrue();
+
+    componente.cambiarVista('SOLICITUD');
+    componente.actualizarCantidad(componente.miSolicitud()[0], cantidad('9'));
+    fixture.detectChanges();
+    await recargarRuta();
+    expect(componente.registroPendiente()).toBeTrue();
+    expect(fixture.nativeElement.textContent).toContain('Primero verifica el resultado del registro');
+    componente.limpiarCaptura();
+    expect(confirmar).toHaveBeenCalledTimes(1);
+    expect(registrar).toHaveBeenCalledTimes(1);
+    expect(componente.miSolicitud()[0].cantidad).toBe(9);
+    expect(JSON.parse(localStorage.getItem(borradorKey)!).operacion.operacionId).toBe(operacionId);
+  });
+
+  it('resuelve el nombre y el ID del backend y conserva cantidades entre las tres vistas', async () => {
+    const pantalla = fixture.nativeElement as HTMLElement;
+    const selector = pantalla.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+    const continuar = pantalla.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    expect(continuar.disabled).toBeTrue();
+    expect(pantalla.querySelector('input[readonly], select')).toBeNull();
+    expect(pantalla.textContent).not.toContain('Sandbox 2027');
+    expect(pantalla.textContent).not.toContain('Verificar CLUES');
+    expect(pantalla.textContent).not.toContain('Modo sandbox');
+
+    for (const termino of ['ensenáda', 'BCIMB000010', 'BCSSA000010']) {
+      selector.value = termino;
+      selector.dispatchEvent(new Event('input', { bubbles: true }));
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(pantalla.querySelector('[role="option"]')?.textContent).toContain(unidad.nombre);
+      expect(continuar.disabled).toBeTrue();
+    }
+    selector.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', cancelable: true }));
+    fixture.detectChanges();
+    expect(selector.getAttribute('aria-activedescendant')).toBe('solicitudes-v2-unidad-0');
+    selector.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(selector.value).toContain(unidad.nombre);
+    expect(continuar.disabled).toBeFalse();
     expect(componente.contexto().responsableCaptura).toBe('');
     expect(componente.contexto().periodo).toBe('');
 
-    await componente.cargarUniverso();
+    selector.value = 'otro nombre';
+    selector.dispatchEvent(new Event('input', { bubbles: true }));
+    fixture.detectChanges();
+    expect(continuar.disabled).toBeTrue();
+    selector.value = unidad.cluesimb;
+    selector.dispatchEvent(new Event('input', { bubbles: true }));
+    fixture.detectChanges();
+    pantalla.querySelector<HTMLElement>('[role="option"]')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    continuar.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
     expect(listarClaves).toHaveBeenCalledWith(173, { page: 1, pageSize: 100, activo: true });
     const cantidad = document.createElement('input');
     cantidad.value = '17';
@@ -72,7 +321,7 @@ describe('Identificación en Solicitudes V2', () => {
       expect(componente.vista()).toBe(vista);
       expect(componente.miSolicitud()[0].cantidad).toBe(17);
     }
-    expect(fixture.nativeElement.querySelector('.context-grid')).toBeNull();
+    expect(fixture.nativeElement.querySelector('input[role="combobox"]')).toBeNull();
   });
 
   it('rechaza CLUES inexistentes, de Primer Nivel o sin universo habilitado', async () => {
@@ -112,7 +361,7 @@ describe('Identificación en Solicitudes V2', () => {
     await componente.cargarUniverso();
   }
 
-  it('muestra el periodo de Express y el tipo Ordinaria en Revisión sin controles editables', async () => {
+  it('muestra la identificación sin periodo ni tipo visibles y conserva la consulta a Express', async () => {
     localStorage.setItem(borradorKey, JSON.stringify({
       version: 1, unidadId: 173, periodo: '2027-03',
       solicitud: [{ claveNormalizada: clave.clave, cantidad: 12 }], seleccionCatalogo: [], vista: 'REVISION',
@@ -122,38 +371,264 @@ describe('Identificación en Solicitudes V2', () => {
     fixture.detectChanges();
     const contexto = fixture.nativeElement.querySelector('.review-context');
     expect(consultarPeriodoActual).toHaveBeenCalledTimes(1);
-    expect(contexto.textContent).toContain('Diciembre 2026');
-    expect(contexto.textContent).toContain('Ordinaria');
+    expect(contexto.textContent).toContain(unidad.nombre);
+    expect(contexto.textContent).toContain(unidad.cluesimb);
+    expect(contexto.textContent).not.toContain('Capturista');
+    expect(contexto.textContent).not.toContain('Diciembre 2026');
+    expect(contexto.textContent).not.toContain('Ordinaria');
+    expect(componente.periodoRevision()).toEqual({ estado: 'disponible', periodo: 'Diciembre 2026' });
+    expect(componente.contexto().tipoPedido).toBe('Ordinario');
     expect(contexto.textContent).not.toContain('2027-03');
     expect(contexto.querySelector('input, select, textarea')).toBeNull();
     expect(componente.miSolicitud()[0].cantidad).toBe(12);
   });
 
-  it('muestra un error sin usar el periodo del borrador y permite reintentar', async () => {
-    consultarPeriodoActual.and.returnValue(throwError(() => new Error('Sin conexión')));
+  it('prepara sólo claves positivas verificadas, conserva el UUID al volver y lo cambia al editar', async () => {
     await abrirCatalogo();
-    componente.actualizarCantidad(componente.renglones()[0], cantidad('4'));
+    componente.actualizarResponsable(' Ana ');
+    componente.actualizarCantidad(componente.renglones()[0], cantidad('0'));
+    consultarComo('160.000.0001');
+    await componente.buscarClaveExterna();
+    componente.agregarClaveExterna(cantidad('25'));
     componente.cambiarVista('REVISION');
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('.review-summary [role="alert"]').textContent)
-      .toContain('No fue posible consultar el periodo automático');
-    expect(fixture.nativeElement.querySelector('.review-context').textContent).toContain('No disponible');
-    consultarPeriodoActual.and.returnValue(of({ periodo: 'Enero 2027' }));
-    componente.reintentarPeriodoRevision();
+    const primero = componente.payloadRegistro()!;
+    expect(primero.operacionId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(primero).toEqual({
+      operacionId: primero.operacionId, unidadId: 173, cluesimb: unidad.cluesimb,
+      capturista: 'Ana', articulos: [{ clave: '160.000.0001', cantidad: 25 }],
+    });
+    expect(Object.isFrozen(primero.articulos[0])).toBeTrue();
+    expect(fixture.nativeElement.querySelector('.review-context').textContent).toContain('Ana');
+    const registrar = fixture.nativeElement.querySelector('button[aria-describedby="estado-registro-v2"]');
+    expect(registrar.disabled).toBeTrue();
+    registrar.click();
+    expect(localStorage.getItem(borradorKey)).toContain(primero.operacionId);
+    expect(componente.articulosExportables().map(row => row.cantidad)).toEqual([0, 25]);
+
+    componente.volverAIdentificacion();
+    await abrirCatalogo();
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('.review-context').textContent).toContain('Enero 2027');
-    expect(componente.miSolicitud()[0].cantidad).toBe(4);
+    expect(componente.payloadRegistro()?.operacionId).toBe(primero.operacionId);
+
+    componente.cambiarVista('SOLICITUD');
+    componente.actualizarCantidad(componente.miSolicitud()[1], cantidad('26'));
+    componente.cambiarVista('REVISION');
+    fixture.detectChanges();
+    expect(componente.payloadRegistro()?.operacionId).not.toBe(primero.operacionId);
+    expect(componente.payloadRegistro()?.articulos[0].cantidad).toBe(26);
+    expect(primero.articulos[0].cantidad).toBe(25);
   });
 
-  it('muestra recepción habilitada sólo con respuesta afirmativa para la CLUES institucional', async () => {
+  it('advierte sobre fichas ambiguas, cantidades inválidas y duplicados sin preparar un payload', async () => {
+    await abrirCatalogo();
+    const fila = { ...componente.renglones()[0], cantidad: 4 };
+    consultarComo(clave.clave, { estado: 'AMBIGUA' });
+    componente.miSolicitud.set([fila]);
+    componente.cambiarVista('REVISION');
+    fixture.detectChanges();
+    expect(componente.payloadRegistro()).toBeNull();
+    expect(fixture.nativeElement.querySelector('.review-summary [role="alert"]').textContent).toContain('ambigua');
+
+    componente.miSolicitud.set([fila, { ...fila, cantidad: 1.5 }]);
+    fixture.detectChanges();
+    expect(componente.payloadRegistro()).toBeNull();
+    expect(componente.erroresRegistro().join(' ')).toContain('duplicada');
+    expect(componente.erroresRegistro().join(' ')).toContain('entero entre 1 y 99,999');
+    expect(componente.miSolicitud().map(row => row.cantidad)).toEqual([4, 1.5]);
+  });
+
+  function verificarAccionesRevision(nombre: string): void {
+    const revision = fixture.nativeElement.querySelector('.review-panel') as HTMLElement;
+    expect(revision.querySelector('button.primary-button')).toBeNull();
+    const barra = fixture.nativeElement.querySelector('[aria-label="Acción principal de la captura"]') as HTMLElement;
+    const principales = Array.from(barra.querySelectorAll('button.primary-button'));
+    expect(principales.map(boton => boton.textContent?.trim())).toEqual([nombre]);
+    for (const texto of ['Probar solicitud', 'Descargar vista previa institucional', 'Simular envío',
+      'Ver Excel interno', 'Descargar Excel reutilizable', 'Modo de prueba', 'Borrador preparado',
+      'operacionId', 'Periodo', 'Ordinario']) {
+      expect(revision.textContent).not.toContain(texto);
+    }
+  }
+
+  it('mantiene una barra para los tres pasos y deshabilita Revisar si la lista está vacía', async () => {
+    await abrirCatalogo();
+    fixture.detectChanges();
+    const barra = () => fixture.nativeElement.querySelector('[aria-label="Acción principal de la captura"]') as HTMLElement;
+    const accion = () => barra().querySelector('button')!;
+    expect(getComputedStyle(barra()).position).toBe('fixed');
+    expect(accion().textContent).toContain('Continuar a Mi solicitud');
+    accion().click();
+    fixture.detectChanges();
+    expect(accion().textContent).toContain('Revisar solicitud');
+    expect(accion().disabled).toBeTrue();
+    componente.actualizarCantidad(componente.renglones()[0], cantidad('7'));
+    fixture.detectChanges();
+    expect(accion().disabled).toBeFalse();
+    accion().click();
+    fixture.detectChanges();
+    verificarAccionesRevision('Enviar para revisión');
+    expect(registrar).not.toHaveBeenCalled();
+  });
+
+  it('en desarrollo confirma y descarga un Excel de una hoja con el FLAG cerrado y sin registrar', async () => {
+    const produccion = environment.production;
+    environment.production = false;
+    try {
+      await recargarRuta();
+      await abrirCatalogo();
+      componente.actualizarCantidad(componente.renglones()[0], cantidad('7'));
+      componente.cambiarVista('REVISION');
+      fixture.detectChanges();
+      const boton = fixture.nativeElement.querySelector('button[aria-describedby="estado-registro-v2"]');
+      expect(boton.textContent).toContain('Enviar para revisión');
+      verificarAccionesRevision('Enviar para revisión');
+      expect(boton.disabled).toBeFalse();
+      const operacion = componente.payloadRegistro()!.operacionId;
+      const confirmar = spyOn(window, 'confirm').and.returnValue(false);
+      const descargar = spyOn(SolicitudesV2ExcelService.prototype, 'descargar');
+      await componente.confirmarSolicitud();
+      expect(descargar).not.toHaveBeenCalled();
+      confirmar.and.returnValue(true);
+      await componente.confirmarSolicitud();
+      const libro = XLSX.read(descargar.calls.mostRecent().args[0], { type: 'array' });
+      expect(libro.SheetNames).toEqual(['Solicitud']);
+      expect(libro.Sheets['Solicitud']['D9'].v).toBe(7);
+      expect(registrar).not.toHaveBeenCalled();
+      expect(localStorage.getItem(borradorKey)).toContain(operacion);
+      expect(componente.mensajeConfirmacion()).toContain('preparada para descarga');
+    } finally {
+      environment.production = produccion;
+    }
+  });
+
+  it('en producción conserva borrador y UUID ante 503, FLAG cerrado, conflicto y respuesta incierta', async () => {
+    consultarRecepcionSolicitudesV2.and.returnValue(of({
+      ok: true, flags: { SEGUNDO_NIVEL_SOLICITUDES_V2_ENABLED: true },
+    }));
+    await abrirCatalogo();
+    componente.actualizarCantidad(componente.renglones()[0], cantidad('7'));
+    componente.cambiarVista('REVISION');
+    fixture.detectChanges();
+    const boton = fixture.nativeElement.querySelector('button[aria-describedby="estado-registro-v2"]');
+    expect(boton.textContent).toContain('Enviar para revisión');
+    verificarAccionesRevision('Enviar para revisión');
+    spyOn(window, 'confirm').and.returnValue(true);
+    const payload = componente.payloadRegistro()!;
+    const pendiente = new Subject();
+    registrar.and.returnValue(pendiente);
+    const primera = componente.confirmarSolicitud();
+    await componente.confirmarSolicitud();
+    expect(registrar).toHaveBeenCalledOnceWith(payload);
+    expect(Object.keys(payload).sort()).toEqual(['articulos', 'cluesimb', 'operacionId', 'unidadId']);
+    pendiente.error(new HttpErrorResponse({ status: 503, error: { code: 'REGISTRO_V2_NO_DISPONIBLE' } }));
+    await primera;
+    expect(componente.errorConfirmacion()).toContain('aún no está disponible');
+    expect(componente.registroPendiente()).toBeFalse();
+
+    for (const [status, code, mensaje] of [
+      [409, 'RECEPCION_CERRADA', 'cerrada'],
+      [409, 'OPERACION_EN_CONFLICTO', 'contenido distinto'],
+      [422, 'CLAVE_POR_REVISAR', 'rechazó'],
+      [0, '', 'no se reintentó'],
+    ] as const) {
+      registrar.and.returnValue(throwError(() => new HttpErrorResponse({ status, error: { code } })));
+      await componente.confirmarSolicitud();
+      expect(componente.errorConfirmacion()).toContain(mensaje);
+      expect(registrar.calls.mostRecent().args[0].operacionId).toBe(payload.operacionId);
+    }
+    registrar.and.returnValue(of({ estado: 'REGISTRADA' }));
+    await componente.confirmarSolicitud();
+    expect(componente.errorConfirmacion()).toContain('respuesta no permite confirmar');
+    expect(registrar.calls.count()).toBe(6);
+    expect(localStorage.getItem(borradorKey)).toContain(payload.operacionId);
+
+    componente.recepcionHabilitada.set(false);
+    await componente.confirmarSolicitud();
+    expect(registrar.calls.count()).toBe(6);
+    componente.recepcionHabilitada.set(true);
+    registrar.and.returnValue(of({ estado: 'REGISTRADA', folio: 'folio-simulado', operacionId: payload.operacionId, reutilizada: true }));
+    await componente.confirmarSolicitud();
+    expect(componente.mensajeConfirmacion()).toContain('ya estaba registrada');
+    expect(componente.puedeConfirmarSolicitud()).toBeFalse();
+    expect(localStorage.getItem(borradorKey)).toContain(payload.operacionId);
+  });
+
+  it('descarga sólo la copia hospitalaria y distingue aceptación HTTP de recepción final', async () => {
+    consultarRecepcionSolicitudesV2.and.returnValue(of({
+      ok: true, flags: { SEGUNDO_NIVEL_SOLICITUDES_V2_ENABLED: true },
+    }));
+    await abrirCatalogo();
+    componente.actualizarCantidad(componente.renglones()[0], cantidad('7'));
+    componente.cambiarVista('REVISION');
+    fixture.detectChanges();
+    const { operacionId } = componente.payloadRegistro()!;
+    const libro = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(libro, XLSX.utils.aoa_to_sheet([['Solicitud']]), 'Solicitud');
+    const contenidoBase64 = XLSX.write(libro, { bookType: 'xlsx', type: 'base64' });
+    spyOn(window, 'confirm').and.returnValue(true);
+    const descargar = spyOn(HTMLAnchorElement.prototype, 'click');
+    const crearUrl = spyOn(URL, 'createObjectURL').and.callThrough();
+    registrar.and.returnValue(of({ estado: 'REGISTRADA', folio: 'folio-simulado', operacionId, reutilizada: false,
+      entrega: { estado: 'ACEPTADA_HTTP' }, archivoHospital: { nombreArchivo: 'Solicitud-folio-simulado.xlsx', contenidoBase64 } }));
+    await componente.confirmarSolicitud();
+    expect(descargar).toHaveBeenCalledTimes(1);
+    const archivo = crearUrl.calls.mostRecent().args[0] as Blob;
+    expect(XLSX.read(await archivo.arrayBuffer(), { type: 'array' }).SheetNames).toEqual(['Solicitud']);
+    expect(componente.mensajeConfirmacion()).toContain('folio-simulado');
+    expect(componente.estadoEntregaAbasto()).toContain('recepción final aún no está confirmada');
+    expect(localStorage.getItem(borradorKey)).not.toContain(contenidoBase64);
+    expect(componente.miSolicitud()[0].cantidad).toBe(7);
+  });
+
+  it('consulta el FLAG sin anunciar disponibilidad de registro cuando está abierto', async () => {
     consultarRecepcionSolicitudesV2.and.returnValue(of({
       ok: true, flags: { SEGUNDO_NIVEL_SOLICITUDES_V2_ENABLED: true },
     }));
     await abrirCatalogo();
     fixture.detectChanges();
     expect(consultarRecepcionSolicitudesV2).toHaveBeenCalledOnceWith(unidad.cluesimb);
-    expect(fixture.nativeElement.querySelector('[data-estado-recepcion]').textContent)
-      .toContain('Recepción de solicitudes habilitada');
+    expect(fixture.nativeElement.querySelector('[data-estado-recepcion]')).toBeNull();
+    expect(registrar).not.toHaveBeenCalled();
+  });
+
+  it('conserva el folio confirmado tras F5 y requiere limpiar explícitamente antes de otra operación', async () => {
+    consultarRecepcionSolicitudesV2.and.returnValue(of({
+      ok: true, flags: { SEGUNDO_NIVEL_SOLICITUDES_V2_ENABLED: true },
+    }));
+    await abrirCatalogo();
+    componente.actualizarCantidad(componente.renglones()[0], cantidad('7'));
+    componente.cambiarVista('REVISION');
+    fixture.detectChanges();
+    const operacionId = componente.payloadRegistro()!.operacionId;
+    spyOn(window, 'confirm').and.returnValue(true);
+    registrar.and.returnValue(of({ estado: 'REGISTRADA', folio: 'folio-simulado', operacionId, reutilizada: false,
+      entrega: { estado: 'TIMEOUT' }, archivoHospital: null }));
+    await componente.confirmarSolicitud();
+    await recargarRuta();
+    expect(fixture.nativeElement.querySelector('.review-panel').textContent).toContain('Registro confirmado con el folio folio-simulado');
+    expect(componente.miSolicitud()[0].cantidad).toBe(7);
+    expect(componente.estadoEntregaAbasto()).toContain('No se pudo confirmar el resultado del envío');
+    expect(componente.puedeConfirmarSolicitud()).toBeFalse();
+
+    componente.cambiarVista('SOLICITUD');
+    componente.actualizarCantidad(componente.miSolicitud()[0], cantidad('9'));
+    componente.cambiarVista('REVISION');
+    fixture.detectChanges();
+    expect(componente.miSolicitud()[0].cantidad).toBe(9);
+    expect(componente.puedeConfirmarSolicitud()).toBeFalse();
+    expect(JSON.parse(localStorage.getItem(borradorKey)!).operacion.operacionId).toBe(operacionId);
+    await componente.confirmarSolicitud();
+    expect(registrar).toHaveBeenCalledTimes(1);
+
+    componente.limpiarCaptura();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(JSON.parse(localStorage.getItem(borradorKey)!).registroConfirmado).toBeUndefined();
+    componente.actualizarCantidad(componente.renglones()[0], cantidad('10'));
+    componente.cambiarVista('REVISION');
+    fixture.detectChanges();
+    expect(componente.payloadRegistro()?.operacionId).not.toBe(operacionId);
   });
 
   it('al fallar la consulta conserva el borrador y permite importar y exportar Excel', async () => {
@@ -174,8 +649,13 @@ describe('Identificación en Solicitudes V2', () => {
     expect(componente.miSolicitud()[0].cantidad).toBe(18);
     expect(localStorage.getItem(borradorKey)).toContain('"cantidad":18');
     const descarga = spyOn(SolicitudesV2ExcelService.prototype, 'descargar');
-    await componente.descargarExcel();
+    const catalogo = fixture.nativeElement.querySelector('[aria-labelledby="catalog-title"]') as HTMLElement;
+    const reutilizable = [...catalogo.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Descargar Excel reutilizable');
+    expect(reutilizable).toBeDefined();
+    reutilizable!.click();
+    await fixture.whenStable();
     expect(descarga).toHaveBeenCalledTimes(1);
+    expect(descarga.calls.mostRecent().args[2]).toBe('USUARIO');
   });
 
   function consultarComo(codigo: string, datos: Record<string, unknown> = {}): void {
@@ -337,6 +817,82 @@ describe('Identificación en Solicitudes V2', () => {
     expect(hoja['E12'].v).toBe('Fuera del universo');
     const filas = await leerPrecargaV2(new File([buffer], 'v2.xlsx'));
     expect(filas.map(({ clave, cantidad }) => [clave, cantidad])).toEqual([[clave.clave, 10], ['160.000.0001', 0]]);
+  });
+
+  it('descarga la vista previa institucional con los positivos confirmados y distingue CPM cero de ausente', async () => {
+    await abrirCatalogo();
+    componente.actualizarResponsable(' Ana ');
+    componente.actualizarCantidad(componente.renglones()[0], cantidad('7'));
+    consultarComo('160.000.0001');
+    await componente.buscarClaveExterna();
+    componente.agregarClaveExterna(cantidad('23'));
+    consultarComo('160.000.0002');
+    await componente.buscarClaveExterna();
+    componente.agregarClaveExterna(cantidad('0'));
+    consultarClave.and.callFake((_unidad, codigo: string) => of({
+      clave: codigo, estado: 'IDENTIFICADA',
+      descripcion: codigo === clave.clave ? clave.descripcion : 'Ficha estatal',
+      presentacion: codigo === clave.clave ? clave.presentacion : 'Caja',
+      tipoInsumo: codigo === clave.clave ? 'Medicamento' : 'Material de curación',
+      perteneceUniverso: codigo === clave.clave,
+      cpm: codigo === clave.clave ? 0 : null,
+    }));
+    componente.cambiarVista('REVISION');
+    fixture.detectChanges();
+    const confirmado = componente.payloadRegistro();
+    expect(fixture.nativeElement.querySelector('.review-summary').textContent).toContain('Cantidad: 23');
+    expect(fixture.nativeElement.querySelector('.review-summary').textContent).not.toContain('Enero 2027');
+
+    consultarPeriodoActual.and.returnValue(of({ periodo: 'Enero 2027' }));
+    const descargar = spyOn(SolicitudesV2ExcelService.prototype, 'descargar');
+    await componente.descargarExcelInstitucional();
+    expect(descargar).toHaveBeenCalledTimes(1);
+    const [buffer, , tipo] = descargar.calls.mostRecent().args;
+    expect(tipo).toBe('INSTITUCIONAL');
+    const libro = XLSX.read(buffer, { type: 'array' });
+    expect(libro.SheetNames).toEqual(['Solicitud', 'ANÁLISIS INTERNO']);
+    const principal = libro.Sheets['Solicitud'];
+    expect(['B3', 'B4', 'B5', 'B6', 'B7'].map(celda => principal[celda].v))
+      .toEqual([unidad.nombre, unidad.cluesimb, 'Enero 2027', 'Ordinario', 'Ana']);
+    expect(principal['A10'].t).toBe('s');
+    expect(principal['C10'].v).toBe(clave.presentacion);
+    expect([10, 11].map(fila => ({ clave: principal[`A${fila}`].v, cantidad: principal[`D${fila}`].v })))
+      .toEqual(confirmado?.articulos ?? []);
+    expect(principal['A12']).toBeUndefined();
+    const analisis = libro.Sheets['ANÁLISIS INTERNO'];
+    expect(['C4', 'D4', 'E4', 'C5', 'D5', 'E5'].map(celda => analisis[celda].v)).toEqual([
+      'Medicamento', 'Dentro del universo', 0,
+      'Material de curación', 'Fuera del universo', 'Sin CPM registrado',
+    ]);
+    expect(componente.payloadRegistro()).toEqual(confirmado);
+    expect(componente.articulosExportables().map(row => row.cantidad)).toEqual([7, 23, 0]);
+  });
+
+  it('omite el capturista vacío y detiene la descarga cuando el periodo o la ficha dejan de estar disponibles', async () => {
+    await abrirCatalogo();
+    componente.actualizarCantidad(componente.renglones()[0], cantidad('5'));
+    componente.cambiarVista('REVISION');
+    fixture.detectChanges();
+    const descargar = spyOn(SolicitudesV2ExcelService.prototype, 'descargar');
+
+    consultarPeriodoActual.and.returnValue(throwError(() => new Error('Sin conexión')));
+    await componente.descargarExcelInstitucional();
+    expect(descargar).not.toHaveBeenCalled();
+    expect(componente.errorExcelInstitucional()).toContain('periodo de la solicitud');
+
+    consultarPeriodoActual.and.returnValue(of({ periodo: 'Enero 2027' }));
+    consultarComo(clave.clave, { estado: 'AMBIGUA' });
+    await componente.descargarExcelInstitucional();
+    expect(descargar).not.toHaveBeenCalled();
+    expect(componente.errorExcelInstitucional()).toContain('ambigua');
+
+    consultarComo(clave.clave, { perteneceUniverso: true });
+    await componente.descargarExcelInstitucional();
+    expect(descargar).toHaveBeenCalledTimes(1);
+    const principal = XLSX.read(descargar.calls.mostRecent().args[0], { type: 'array' }).Sheets['Solicitud'];
+    expect(principal['A7']).toBeUndefined();
+    expect(principal['A8'].v).toBe('Clave CNIS');
+    expect(principal['D9'].v).toBe(5);
   });
 
   it('conserva el cero numérico y rechaza decimales, fechas, fórmulas y cantidades fuera de rango', async () => {
