@@ -1,3 +1,4 @@
+import { normalizarBusqueda } from '../../shared/normalizar-busqueda';
 import { CommonModule } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
@@ -174,15 +175,15 @@ export class RhPadronInstitucionalComponent implements OnInit, OnDestroy {
   readonly canGoNext = computed(() => this.page() < this.totalPages() && !this.loading());
 
   readonly unidadesFilterFiltered = computed<RhUnidadAutorizada[]>(() => {
-    const raw = this.unidadFilterQuery().trim().replace(/\s+/g, ' ').toLowerCase();
+    const raw = normalizarBusqueda(this.unidadFilterQuery());
     const list = Array.isArray(this.unidades) ? this.unidades : [];
     if (!raw) {
       return list.slice(0, 20);
     }
     return list
       .filter((u) => {
-        const nombre = (u.nombre ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
-        const clues = (u.cluesimb ?? 'N/A').trim().toLowerCase();
+        const nombre = normalizarBusqueda(u.nombre);
+        const clues = normalizarBusqueda(u.cluesimb ?? 'N/A');
         return nombre.includes(raw) || clues.includes(raw);
       })
       .slice(0, 20);

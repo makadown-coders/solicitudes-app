@@ -1,3 +1,4 @@
+import { normalizarBusqueda } from '../../../shared/normalizar-busqueda';
 import { CommonModule } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
@@ -121,15 +122,15 @@ export class TiPersonasPageComponent implements OnInit {
   private formUnitBlurTimer: ReturnType<typeof setTimeout> | null = null;
 
   readonly formUnidadesFiltered = computed<TiUnidadMedicaItem[]>(() => {
-    const raw = this.formUnidadQuery().trim().replace(/\s+/g, ' ').toLowerCase();
+    const raw = normalizarBusqueda(this.formUnidadQuery());
     const list = this.formUnidadesOptions();
     if (!raw) {
       return list.slice(0, 15);
     }
     return list
       .filter((u) => {
-        const nombre = (u.nombre ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
-        const cluesimb = (u.cluesimb ?? '').trim().toLowerCase();
+        const nombre = normalizarBusqueda(u.nombre);
+        const cluesimb = normalizarBusqueda(u.cluesimb);
         return nombre.includes(raw) || cluesimb.includes(raw);
       })
       .slice(0, 15);

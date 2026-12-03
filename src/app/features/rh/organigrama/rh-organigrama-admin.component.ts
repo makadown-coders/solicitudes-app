@@ -1,3 +1,4 @@
+import { normalizarBusqueda } from '../../../shared/normalizar-busqueda';
 import { CommonModule, DOCUMENT } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
@@ -247,7 +248,7 @@ export class RhOrganigramaAdminComponent implements OnInit {
   readonly visibleNodes = computed<RhOrgFlatNode[]>(() => {
     const all = this.items();
     if (all.length === 0) return [];
-    const q = this.searchQuery().trim().toLowerCase();
+    const q = normalizarBusqueda(this.searchQuery());
     const mapById = this.byId();
     const childrenMap = this.childrenByParentId();
     const expanded = this.expandedIds();
@@ -258,9 +259,9 @@ export class RhOrganigramaAdminComponent implements OnInit {
     if (q) {
       for (const p of all) {
         const hit =
-          p.denominacion.toLowerCase().includes(q) ||
-          (p.codigo_nivel ?? '').toLowerCase().includes(q) ||
-          (p.siglas_area ?? '').toLowerCase().includes(q);
+          normalizarBusqueda(p.denominacion).includes(q) ||
+          normalizarBusqueda(p.codigo_nivel).includes(q) ||
+          normalizarBusqueda(p.siglas_area).includes(q);
         if (hit) {
           matchedIds.add(p.id);
           let cur: RhOrgPuestoDto | undefined = p;
@@ -304,14 +305,14 @@ export class RhOrganigramaAdminComponent implements OnInit {
   readonly depCandidates = computed<RhOrgPuestoDto[]>(() => {
     const target = this.depTarget();
     if (!target) return [];
-    const q = this.depSearch().trim().toLowerCase();
+    const q = normalizarBusqueda(this.depSearch());
     return this.items()
       .filter((p) => p.id !== target.id && p.activo)
       .filter(
         (p) =>
           !q ||
-          p.denominacion.toLowerCase().includes(q) ||
-          (p.codigo_nivel ?? '').toLowerCase().includes(q)
+          normalizarBusqueda(p.denominacion).includes(q) ||
+          normalizarBusqueda(p.codigo_nivel).includes(q)
       )
       .slice(0, 12);
   });

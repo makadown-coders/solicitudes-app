@@ -1,3 +1,4 @@
+import { normalizarBusqueda } from '../../shared/normalizar-busqueda';
 import { CommonModule } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
@@ -498,7 +499,7 @@ export class RhShellComponent implements OnInit, OnDestroy {
    */
   readonly filteredUnidades = computed<RhUnidadAutorizada[]>(() => {
     const list = this.unidadesAutorizadas();
-    const rawQuery = this.unidadSearchDraft().trim().toLowerCase();
+    const rawQuery = normalizarBusqueda(this.unidadSearchDraft());
     if (!rawQuery) {
       return list;
     }
@@ -506,14 +507,14 @@ export class RhShellComponent implements OnInit, OnDestroy {
     const selected = this.selectedUnidad();
     // Si el texto del input coincide exactamente con el nombre de la unidad ya seleccionada,
     // mostrar todas las opciones autorizadas al abrir el desplegable para permitir cambiarla
-    if (selected && selected.nombre.trim().toLowerCase() === rawQuery) {
+    if (selected && normalizarBusqueda(selected.nombre) === rawQuery) {
       return list;
     }
 
     return list.filter((u) => {
-      const nombreMatch = (u.nombre ?? '').toLowerCase().includes(rawQuery);
+      const nombreMatch = normalizarBusqueda(u.nombre).includes(rawQuery);
       const cluesClean = this.hasDisplayableClues(u.cluesimb)
-        ? u.cluesimb!.trim().toLowerCase()
+        ? normalizarBusqueda(u.cluesimb)
         : '';
       const cluesMatch = cluesClean.length > 0 && cluesClean.includes(rawQuery);
       return nombreMatch || cluesMatch;

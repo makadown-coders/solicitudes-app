@@ -17,19 +17,10 @@ import {
 import { FormsModule } from '@angular/forms';
 import { Building2, ChevronDown, LucideAngularModule, X } from 'lucide-angular';
 import { RhUnidadAutorizada } from '../../../services/rh.service';
+import { normalizarBusqueda } from '../../../shared/normalizar-busqueda';
 
 export interface RhUnidadSearchable extends RhUnidadAutorizada {
   cluessa?: string | null;
-}
-
-function normalizeSearchText(raw: string | null | undefined): string {
-  if (!raw) return '';
-  return raw
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toUpperCase();
 }
 
 @Component({
@@ -172,16 +163,16 @@ export class RhUnidadAutocompleteComponent implements OnChanges {
   readonly panelWidth = signal<number>(280);
 
   readonly filteredUnidades = computed<RhUnidadSearchable[]>(() => {
-    const q = normalizeSearchText(this.queryText());
+    const q = normalizarBusqueda(this.queryText());
     const all = this.unidadesSig();
     if (!q) {
       return all.slice(0, 30);
     }
     return all
       .filter((u) => {
-        const nom = normalizeSearchText(u.nombre);
-        const imb = normalizeSearchText(u.cluesimb);
-        const ssa = normalizeSearchText(u.cluessa);
+        const nom = normalizarBusqueda(u.nombre);
+        const imb = normalizarBusqueda(u.cluesimb);
+        const ssa = normalizarBusqueda(u.cluessa);
         return nom.includes(q) || imb.includes(q) || ssa.includes(q);
       })
       .slice(0, 30);
