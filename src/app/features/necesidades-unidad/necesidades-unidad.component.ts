@@ -1,3 +1,4 @@
+import { HistorialSolicitudesComponent } from './components/historial-solicitudes/historial-solicitudes.component';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -46,6 +47,7 @@ type ContextoNavegacionAps = {
   selector: 'app-necesidades-unidad',
   standalone: true,
   imports: [
+    HistorialSolicitudesComponent,
     CommonModule,
     LucideAngularModule,
     ResultadosInsumosNecesidadesComponent,

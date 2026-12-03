@@ -295,10 +295,16 @@ export const routes: Routes = [
         title: 'Solicitado vs. surtido SAS'
       },
       {
-        path: 'solicitado-vs-surtido-segundo-nivel',
+        path: 'concentrado-segundo-nivel',
         loadComponent: () => import('./features/dashboard-abasto/concentrado-segundo-nivel/concentrado-segundo-nivel.component')
           .then(m => m.ConcentradoSegundoNivelComponent),
-        title: 'Concentrado de Segundo Nivel'
+        title: 'Dashboard Abasto - Concentrado de Segundo Nivel'
+      },
+      {
+        path: 'solicitado-vs-surtido-segundo-nivel',
+        loadComponent: () => import('./features/dashboard-abasto/solicitado-vs-surtido-segundo-nivel/surtimiento-segundo-nivel.component')
+          .then(m => m.SurtimientoSegundoNivelComponent),
+        title: 'Dashboard Abasto - Solicitado vs. Surtido Segundo Nivel'
       },
       {
         path: 'concentrado-primer-nivel',

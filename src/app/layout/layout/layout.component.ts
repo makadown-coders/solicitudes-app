@@ -58,6 +58,12 @@ export class LayoutComponent implements OnInit, OnChanges {
   refrescandoCPMSdesdeLayout = signal(false);
   accionesVisible = signal(false);
 
+  protected get mostrarAvisoSolicitudesV2(): boolean {
+    return this.router.isActive('/solicitudes', {
+      paths: 'exact', queryParams: 'ignored', fragment: 'ignored', matrixParams: 'ignored',
+    });
+  }
+
   toggleAcciones(): void {
     this.accionesVisible.update(visible => !visible);
   }

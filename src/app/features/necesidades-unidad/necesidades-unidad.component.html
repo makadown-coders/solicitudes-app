@@ -10,9 +10,11 @@
           @if (unidad.clues) { CLUES {{ unidad.clues }} }
           @if (unidad.responsable) { · {{ unidad.responsable }} }
         </p>
-        @if (wishlistHabilitada() && !cargandoDisponibilidad()) {
-          <button type="button" class="mt-2 text-sm font-semibold text-emerald-700 hover:text-emerald-900 hover:underline" (click)="cambiarUnidad()">Cambiar unidad</button>
-        }
+        <div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+          <button type="button" class="rounded px-1 py-2 text-sm font-semibold text-emerald-700 hover:underline focus-visible:outline-2 disabled:opacity-50"
+            [disabled]="!wishlistHabilitada() || cargandoDisponibilidad()" (click)="cambiarUnidad()">Cambiar unidad</button>
+          <app-historial-solicitudes-primer-nivel class="sm:border-l sm:border-slate-200 sm:pl-4" [unidad]="unidad.nombre" [clues]="unidad.clues" />
+        </div>
       } @else {
         <h1 class="mt-1 text-xl font-bold sm:text-2xl">Selecciona tu Centro de Salud</h1>
         <p class="mt-1 text-sm text-slate-500">La lista quedará identificada con la CLUES de la unidad.</p>

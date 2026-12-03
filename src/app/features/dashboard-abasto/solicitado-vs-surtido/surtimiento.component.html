@@ -3,19 +3,23 @@
 <p>Compare las solicitudes acumuladas de cada centro de salud con los despachos registrados por almacén.</p>
 <fieldset [disabled]="ocupado()">
 <section><div class="controles">
-<label>Modalidad<select [(ngModel)]="modalidad" (change)="cambiarModalidad()"><option value="MES_CALENDARIO">Mes calendario</option><option value="ULTIMOS_30_DIAS">Ventana móvil (30 días o más)</option></select></label>
-@if(modalidad==='MES_CALENDARIO'){<label>Mes del pedido<input type="month" [(ngModel)]="mes" (change)="cambiarMes()"></label>}
-<label>Almacén<select [(ngModel)]="zona" (change)="editarVentana()"><option value="">Todos</option>@for(v of ventanas;track v.zona){<option>{{v.zona}}</option>}</select></label></div>
-@if(modalidad==='ULTIMOS_30_DIAS'){<p><small>Intervalo inclusivo. Puede mover la fecha inicial hacia atrás para ampliar las solicitudes y las salidas SAS analizadas. Las fechas pueden ajustarse por almacén.</small></p>}
-@for(v of ventanas;track v.zona){@if(!zona || zona===v.zona){<div class="controles"><strong>{{v.zona}}</strong>
-<label>Desde<input type="date" [(ngModel)]="v.desde" [max]="modalidad==='ULTIMOS_30_DIAS'?inicioMovil:null" (change)="editarVentana()"></label><label>Hasta<input type="date" [(ngModel)]="v.hasta" (change)="editarVentana()"></label></div>}}
+<label>Preset de fechas<select [(ngModel)]="preset" (change)="aplicarPreset()"><option value="MES_OPERATIVO">Mes operativo</option><option value="ULTIMOS_30_DIAS">Últimos 30 días</option><option value="PERSONALIZADO">Intervalos personalizados</option></select></label>
+@if(preset==='MES_OPERATIVO'){<label>Mes operativo<input type="month" [(ngModel)]="mes" [max]="mesActualTijuana" (change)="cambiarMes()"></label>}
+<label>Almacén<select [(ngModel)]="zona" (change)="editarVentana()"><option value="">Todos (AZM, AZT, AZE)</option>@for(z of todasZonas;track z){<option [value]="z">{{z}}</option>}</select></label></div>
+<div class="controles"><strong>Ventana A: Solicitudes</strong>
+<label>Desde<input type="date" [(ngModel)]="ventanaSolicitudes.desde" [max]="hoyTijuana" (change)="editarFechaPersonalizada()"></label>
+<label>Hasta<input type="date" [(ngModel)]="ventanaSolicitudes.hasta" [max]="hoyTijuana" (change)="editarFechaPersonalizada()"></label></div>
+<div class="controles"><strong>Ventana B: Salidas SAS (AZM, AZT, AZE)</strong>
+<label>Desde<input type="date" [(ngModel)]="ventanaSalidas.desde" [max]="hoyTijuana" (change)="editarFechaPersonalizada()"></label>
+<label>Hasta<input type="date" [(ngModel)]="ventanaSalidas.hasta" [max]="hoyTijuana" (change)="editarFechaPersonalizada()"></label></div>
+<p><small>Ambas ventanas son independientes e inclusivas (zona horaria America/Tijuana). Los presets solo inicializan las fechas.</small></p>
 <button (click)="analizar()">{{ocupado()?'Consultando…':'Analizar surtimiento'}}</button></section>
 @if(error()){<p role="alert">{{error()}}</p>}
 @if(informe();as r){
-<p><strong>{{r.modalidad==='ULTIMOS_30_DIAS'?'Ventana móvil':'Mes calendario'}} · solicitudes {{r.solicitudesDesde}} al {{r.solicitudesHasta}} (inclusivo) · corte {{r.corte}}</strong><br>El surtido registrado SAS suma las cantidades con su signo original. Cifras preliminares. La última salida registrada no acredita el cierre del almacén ni la recepción por la unidad.</p>
+<p><strong>Ventana A (Solicitudes): {{r.ventanaSolicitudes.desde}} al {{r.ventanaSolicitudes.hasta}} · Ventana B (Salidas SAS): {{r.ventanaSalidas.desde}} al {{r.ventanaSalidas.hasta}} · Almacenes: {{r.zonas.join(', ')}} · Corte: {{r.corte}}</strong><br>El surtido registrado SAS suma las cantidades con su signo original. Cifras preliminares. La última salida registrada no acredita el cierre del almacén ni la recepción por la unidad.</p>
 @if(r.limitacionesTemporales.length){<p role="status"><small>{{r.limitacionesTemporales.length}} unidades incluyen solicitudes de más de un ciclo. La conciliación es agregada y no atribuye cada salida a una cabecera específica.</small></p>}
 @if(pendiente()){<p role="status">Hay cambios por aplicar. Pulse «Analizar surtimiento» para actualizar los resultados.</p>}
-<section><h3>Resultados</h3><small>Las cantidades solicitadas corresponden a la suma de registros de {{r.modalidad==='ULTIMOS_30_DIAS'?'la ventana móvil':'el periodo mensual'}}. Las reexportaciones o correcciones podrían incrementar el total.</small><p>{{pedidosFiltrados().length}} renglones de conciliación · {{sinPedidoFiltradas().length}} salidas agrupadas sin pedido identificado</p>
+<section><h3>Resultados</h3><small>Las cantidades solicitadas corresponden a la suma de registros capturados en la Ventana A ({{r.ventanaSolicitudes.desde}} al {{r.ventanaSolicitudes.hasta}}). Las reexportaciones o correcciones podrían incrementar el total.</small><p>{{pedidosFiltrados().length}} renglones de conciliación · {{sinPedidoFiltradas().length}} salidas agrupadas sin pedido identificado</p>
 <p><strong>Al corte, en {{resumen().lineas}} renglones comparables:</strong> {{resumen().solicitado | number}} solicitados · {{resumen().pendiente | number}} pendientes · cobertura {{resumen().cobertura===null?'N/D':(resumen().cobertura|number:'1.0-2')+'%'}}.</p>
 <p>La cobertura toma como máximo el pedido de cada clave. Con un solo almacén seleccionado, se muestra su aportación frente al pedido completo.</p>
 <button (click)="excel()" [disabled]="pendiente()">Exportar análisis completo a Excel</button>

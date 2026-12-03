@@ -39,9 +39,47 @@ export type EnviarNecesidadesPrimerNivelResponse = {
   };
 };
 
+export interface SolicitudHistorica {
+  folio: string;
+  fechaRegistro: string;
+  periodo: string | null;
+  totalClaves: number;
+  totalPiezas: string | null;
+}
+
+export interface DetalleHistorico {
+  folio: string;
+  periodo: string | null;
+  fechaRegistro: string;
+  articulos: { id: string; clave: string; descripcion: string | null; presentacion: string | null;
+    cantidad: string; origenes: ('CLAVE' | 'APS' | 'PROGRAMA_PREVENTIVO')[] }[];
+}
+
+export interface PaginaHistorial {
+  items: SolicitudHistorica[];
+  periodos: string[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
 @Injectable({ providedIn: 'root' })
 export class NecesidadesPrimerNivelService {
   private readonly http = inject(HttpClient);
+
+  listarHistorial(cluesimb: string, page: number, periodo: string) {
+    return this.http.get<PaginaHistorial>(`${environment.apiUrl}/solicitudes/primer-nivel/historial`, {
+      params: { cluesimb, page, ...(periodo ? { periodo } : {}) },
+      headers: { 'X-Skip-Loader': '1' },
+    });
+  }
+
+  detalleHistorial(cluesimb: string, folio: string) {
+    return this.http.get<DetalleHistorico>(`${environment.apiUrl}/solicitudes/primer-nivel/historial/${encodeURIComponent(folio)}`, {
+      params: { cluesimb }, headers: { 'X-Skip-Loader': '1' },
+    });
+  }
 
   enviar(payload: EnviarNecesidadesPrimerNivelPayload): Observable<EnviarNecesidadesPrimerNivelResponse> {
     return this.http.post<EnviarNecesidadesPrimerNivelResponse>(

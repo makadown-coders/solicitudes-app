@@ -5,16 +5,16 @@ const nota = 'Análisis operativo referencial elaborado a partir de necesidades 
 
 export function agregarHojasProgramaticas(
   x: typeof import('xlsx'), libro: import('xlsx').WorkBook, informe: Informe,
-  pedidosFiltrados: Fila[], modalidad: string, fechaGeneracion: string,
+  pedidosFiltrados: Fila[], fechaGeneracion: string,
 ): void {
   const pedidos = new Map(pedidosFiltrados.map(f => [idClave(f), f]));
   const filas = (informe.desgloseProgramatico ?? []).filter(f => pedidos.has(idClave(f)));
   const metadata = [
     [nota],
-    ['Modalidad', modalidad],
-    ['Solicitudes desde', informe.solicitudesDesde, 'Hasta', informe.solicitudesHasta, 'Corte', informe.corte],
+    ['Ventana A: Solicitudes', informe.ventanaSolicitudes.desde, 'Hasta', informe.ventanaSolicitudes.hasta],
+    ['Ventana B: Salidas SAS', informe.ventanaSalidas.desde, 'Hasta', informe.ventanaSalidas.hasta],
+    ['Almacenes incluidos', informe.zonas.join(', '), 'Fecha efectiva de corte', informe.corte],
     ['Fecha de generación', fechaGeneracion],
-    ...informe.ventanas.map(v => ['Ventana SAS ' + v.zona, v.desde, 'Hasta', v.hasta]),
     ['Criterio de atribución', 'Wishlist define el origen. Se infiere por catálogo únicamente para solicitudes sin contexto y con coincidencia única.'],
     ['Cobertura', 'Solo se evalúan cantidades positivas con atribución exclusiva y cálculo válido en el informe general.'],
     ['Compartidos', 'Las cantidades solicitadas se conservan. El surtimiento compartido queda fuera de los indicadores programáticos.'],

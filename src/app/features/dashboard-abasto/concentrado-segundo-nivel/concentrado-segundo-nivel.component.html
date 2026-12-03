@@ -1,204 +1,255 @@
-<section class="space-y-5">
-  <header>
-    <h2 class="text-2xl font-bold text-slate-950">Concentrado de Segundo Nivel</h2>
-    <p class="text-sm text-slate-600">Necesidades registradas y salidas SAS hacia las unidades autorizadas.</p>
+<div class="space-y-5">
+  <header class="flex flex-wrap items-start justify-between gap-3">
+    <div>
+      <p class="text-sm font-semibold text-emerald-700">Análisis exclusivo de hospitales · Solicitudes V2</p>
+      <h2 class="text-2xl font-bold text-slate-950 sm:text-3xl">Concentrado de Segundo Nivel</h2>
+      <p class="mt-1 max-w-3xl text-sm text-slate-600">Necesidades hospitalarias capturadas exclusivamente mediante Solicitudes V2, consolidadas por hospital, CLUES y clave CNIS.</p>
+    </div>
+    <div class="flex flex-wrap items-center gap-2">
+      <button type="button" class="min-h-11 rounded-xl bg-emerald-700 px-4 py-2 font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+        (click)="exportarExcel()" [disabled]="loading() || exporting()">
+        {{ exporting() ? 'Preparando Excel…' : 'Exportar Excel' }}
+      </button>
+      <a routerLink="../solicitado-vs-surtido-segundo-nivel" class="inline-flex min-h-11 items-center rounded-xl border border-emerald-700 px-4 py-2 font-semibold text-emerald-800 hover:bg-emerald-50">
+        Analizar surtimiento
+      </a>
+    </div>
   </header>
 
-  <aside class="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
-    Estimación operativa referencial basada en la bitácora disponible. Generar un Excel por sí solo no acredita envío, autorización ni recepción.
-    Las correcciones o reexportaciones no identificables pueden afectar los totales. Valide los resultados antes de utilizarlos en comunicaciones oficiales.
-  </aside>
+  <p class="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+    <strong>Fuente exclusiva Solicitudes V2:</strong> las cantidades reflejan capturas hospitalarias registradas en el intervalo seleccionado; no incluyen el sistema legado, no acreditan autorización ni surtimiento y agregan presentaciones heterogéneas.
+  </p>
 
-  <form (ngSubmit)="analizar()" class="rounded-xl border border-slate-200 bg-slate-50 p-4">
-    <fieldset [disabled]="cargando()" class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 [&_input]:block [&_input]:w-full [&_input]:rounded-lg [&_input]:border [&_input]:p-2 [&_select]:block [&_select]:w-full [&_select]:cursor-pointer [&_select]:rounded-lg [&_select]:border [&_select]:p-2 [&_select:hover]:border-emerald-600 [&_input:focus-visible]:outline-emerald-700 [&_select:focus-visible]:outline-emerald-700">
-      <label>Modalidad
-        <select name="modalidad" [(ngModel)]="modalidad">
-          <option value="MES_CALENDARIO">Mes calendario</option>
-          <option value="ULTIMOS_30_DIAS">Ventana móvil de 30 días o más</option>
-        </select>
-      </label>
-      @if (modalidad === 'MES_CALENDARIO') {
-        <label>Mes de la solicitud <input name="mes" type="month" required [(ngModel)]="mes"></label>
-      } @else {
-        <label>Fecha inicial <input name="desde" type="date" required [max]="inicioMaximo" [(ngModel)]="desde">
-          <small>Puede ampliarse hacia atrás.</small>
-        </label>
-      }
-      <label>Jurisdicción
-        <select name="jurisdiccion" [ngModel]="jurisdiccion()" (ngModelChange)="cambiarJurisdiccion($event)">
-          <option value="">Todas</option>
-          @for (j of jurisdicciones(); track j) { <option [value]="j">{{ j }}</option> }
-        </select>
-      </label>
-      <label>Unidad
-        <select name="unidad" [ngModel]="clues()" (ngModelChange)="seleccionarUnidad($event)">
-          <option value="">Todas</option>
-          @for (u of unidadesDisponibles(); track u.clues) { <option [value]="u.clues">{{ u.nombre }} · {{ u.clues }}</option> }
-        </select>
-      </label>
-      <fieldset class="rounded-lg border p-3 sm:col-span-2 xl:col-span-3">
-        <legend class="px-1 font-semibold">Periodo de surtimiento</legend>
-        <p class="mb-2 text-sm text-slate-600">Aplica a las salidas de AZM, AZT y AZE.</p>
-        <div class="grid max-w-xl gap-3 sm:grid-cols-2">
-          <label>Desde <input required type="date" name="surtimientoDesde" [ngModel]="ventanaSurtimiento.desde" (ngModelChange)="editarVentana('desde', $event)"></label>
-          <label>Hasta <input required type="date" name="surtimientoHasta" [min]="ventanaSurtimiento.desde" [ngModel]="ventanaSurtimiento.hasta" (ngModelChange)="editarVentana('hasta', $event)"></label>
-        </div>
-      </fieldset>
-      <button type="submit" class="self-end rounded-lg bg-emerald-700 px-4 py-2 font-semibold text-white hover:bg-emerald-800 focus-visible:outline focus-visible:outline-emerald-700 enabled:cursor-pointer disabled:cursor-not-allowed disabled:opacity-50">Analizar</button>
-    </fieldset>
-  </form>
+  <section class="rounded-2xl border border-sky-200 bg-sky-50 p-4 sm:flex sm:items-center sm:justify-between sm:gap-5" aria-labelledby="salida-operativa-2n-titulo">
+    <div>
+      <div class="flex flex-wrap items-center gap-2">
+        <h3 id="salida-operativa-2n-titulo" class="text-lg font-bold text-slate-950">Matriz de distribución hospitalaria</h3>
+        <span class="rounded-full bg-sky-700 px-2 py-0.5 text-xs font-bold tracking-wide text-white">ESTIMATIVA</span>
+      </div>
+      <p class="mt-1 max-w-3xl text-sm text-slate-700">Estima la distribución potencial por jurisdicción, municipio, hospital y clave CNIS usando Solicitudes V2 y las existencias actuales de AZM, AZT y AZE.</p>
+      <p class="mt-1 text-xs text-slate-600">Las existencias corresponden al último snapshot cargado, no al periodo histórico seleccionado. No utiliza rutas APS ni acredita surtimiento.</p>
+    </div>
+    <button type="button" class="mt-4 min-h-11 shrink-0 rounded-xl border border-sky-700 bg-white px-4 py-2 font-semibold text-sky-800 hover:bg-sky-100 disabled:opacity-50 sm:mt-0"
+      (click)="abrirModalMatriz()" [disabled]="exportingMatriz()">
+      {{ exportingMatriz() ? 'Preparando matriz…' : 'Generar matriz de distribución' }}
+    </button>
+  </section>
 
-  @if (cargando()) { <p role="status" class="animate-pulse rounded-xl bg-emerald-50 p-4">Cargando información, espere por favor...</p> }
-  @if (error()) { <p role="alert" class="rounded-xl bg-red-50 p-3 text-red-900">{{ error() }}</p> }
-  @if (informe(); as resultado) {
-    <div class="flex justify-end">
-      <button type="button" (click)="exportarExcel()" [disabled]="exportando()" class="rounded-lg border border-emerald-700 px-4 py-2 font-semibold text-emerald-800 hover:bg-emerald-50 focus-visible:outline-emerald-700 enabled:cursor-pointer disabled:opacity-50">
-        {{ exportando() ? 'Exportando…' : 'Exportar Excel' }}
+  <form class="grid gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2 lg:grid-cols-4" (ngSubmit)="cargar(true)">
+    <label class="grid gap-1 text-xs font-semibold text-slate-700">
+      <span>Desde (America/Tijuana)</span>
+      <input type="date" name="desde" class="min-h-11 rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900"
+        [max]="hoyTijuana" [ngModel]="desde()" (ngModelChange)="desde.set($event)" />
+    </label>
+    <label class="grid gap-1 text-xs font-semibold text-slate-700">
+      <span>Hasta (America/Tijuana)</span>
+      <input type="date" name="hasta" class="min-h-11 rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900"
+        [max]="hoyTijuana" [ngModel]="hasta()" (ngModelChange)="hasta.set($event)" />
+    </label>
+    <label class="grid gap-1 text-xs font-semibold text-slate-700">
+      <span>Jurisdicción</span>
+      <select name="jurisdiccion" class="min-h-11 rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900"
+        [ngModel]="jurisdiccion()" (ngModelChange)="jurisdiccion.set($event)">
+        <option value="">Todas</option>
+        @for (j of resultado().filtrosDisponibles.jurisdicciones; track j) {
+          <option [value]="j">{{ j }}</option>
+        }
+      </select>
+    </label>
+    <label class="grid gap-1 text-xs font-semibold text-slate-700">
+      <span>Municipio</span>
+      <select name="municipio" class="min-h-11 rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900"
+        [ngModel]="municipio()" (ngModelChange)="municipio.set($event)">
+        <option value="">Todos</option>
+        @for (m of resultado().filtrosDisponibles.municipios; track m) {
+          <option [value]="m">{{ m }}</option>
+        }
+      </select>
+    </label>
+    <label class="grid gap-1 text-xs font-semibold text-slate-700">
+      <span>Hospital o descripción</span>
+      <input type="text" name="search" class="min-h-11 rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900"
+        [ngModel]="search()" (ngModelChange)="search.set($event)" placeholder="Nombre del hospital, CLUES o descripción" />
+    </label>
+    <label class="grid gap-1 text-xs font-semibold text-slate-700">
+      <span>CLUES exacta</span>
+      <input type="text" name="clues" class="min-h-11 rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900"
+        [ngModel]="clues()" (ngModelChange)="clues.set($event)" placeholder="Ej. BCIMB000010" />
+    </label>
+    <label class="grid gap-1 text-xs font-semibold text-slate-700">
+      <span>Clave CNIS</span>
+      <input type="text" name="clave" class="min-h-11 rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900"
+        [ngModel]="clave()" (ngModelChange)="clave.set($event)" placeholder="Ej. 010.000 o 160." />
+    </label>
+    <label class="grid gap-1 text-xs font-semibold text-slate-700">
+      <span>Tipo de insumo</span>
+      <select name="tipoInsumo" class="min-h-11 rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900"
+        [ngModel]="tipoInsumo()" (ngModelChange)="tipoInsumo.set($event)">
+        <option value="">Todos</option>
+        @for (t of resultado().filtrosDisponibles.tiposInsumo; track t) {
+          <option [value]="t">{{ t }}</option>
+        }
+      </select>
+    </label>
+    <div class="flex flex-wrap justify-end gap-2 sm:col-span-2 lg:col-span-4">
+      <button type="button" class="min-h-11 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100"
+        (click)="limpiarFiltros()" [disabled]="loading()">
+        Limpiar filtros
+      </button>
+      <button type="submit" class="min-h-11 rounded-xl bg-slate-900 px-5 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+        [disabled]="loading()">
+        {{ loading() ? 'Consultando…' : 'Aplicar filtros' }}
       </button>
     </div>
-    <p class="text-sm text-slate-600">Periodo analizado: {{ resultado.desde }} a {{ resultado.hasta }} · Corte {{ resultado.corte }} (America/Tijuana)</p>
-    @if (resultado.ventanas[0]; as v) {
-      <p class="text-sm text-slate-600">Periodo de surtimiento efectivo: {{ v.desde <= v.hasta ? v.desde + ' a ' + v.hasta : 'Sin días en el corte' }}</p>
-    }
-    @if (resultado.almacenesPorValidar.length || resultado.incidencias.origenNoElegible || resultado.incidencias.datosInvalidos) {
-      <p role="status" class="rounded-xl bg-amber-50 p-3 text-sm">
-        @if (resultado.almacenesPorValidar.length) { Almacenes por validar: {{ resultado.almacenesPorValidar.join(', ') }}. }
-        @if (resultado.incidencias.origenNoElegible) { Registros excluidos por origen sin resolver o no elegible: {{ resultado.incidencias.origenNoElegible }}. }
-        @if (resultado.incidencias.datosInvalidos) { Registros con clave o cantidad inválida: {{ resultado.incidencias.datosInvalidos }}. }
-      </p>
-    }
-    @if (resultado.unidadesPorValidar.length) {
-      <p role="status" class="rounded-xl bg-amber-50 p-3 text-sm">CLUES pendientes de resolver en catálogo: {{ resultado.unidadesPorValidar.join(', ') }}</p>
-    }
-    <dl class="grid gap-3 sm:grid-cols-3 [&>div]:rounded-xl [&>div]:border [&>div]:p-4 [&_dd]:text-xl [&_dd]:font-bold">
-      <div><dt>Unidades solicitantes</dt><dd>{{ indicadores().unidades | number }}</dd></div>
-      <div><dt>Claves solicitadas distintas</dt><dd>{{ indicadores().claves | number }}</dd></div>
-      <div><dt>Cantidad solicitada</dt><dd>{{ indicadores().cantidad | number }}</dd></div>
-      <div><dt>Suma de entradas registradas por unidad</dt><dd>{{ indicadores().surtido | number }}</dd></div>
-      <div><dt>Pendiente</dt><dd>{{ indicadores().pendiente | number }}</dd></div>
-      <div><dt>Excedente</dt><dd>{{ indicadores().excedente | number }}</dd></div>
-      <div><dt>Cobertura operativa</dt><dd>{{ indicadores().cobertura === null ? 'N/D' : (indicadores().cobertura | number:'1.0-2') + '%' }}</dd></div>
-      <div><dt>Surtido/solicitado</dt><dd>{{ indicadores().relacion === null ? 'N/D' : (indicadores().relacion | number:'1.0-2') + '%' }}</dd></div>
-    </dl>
-    <section class="space-y-3 rounded-xl border p-4" aria-labelledby="cobertura-segundo-nivel">
-      <h3 id="cobertura-segundo-nivel" class="text-lg font-semibold">Cobertura de claves por unidad</h3>
-      <p class="text-sm text-slate-600">Porcentaje de claves con surtimiento neto igual o mayor a lo solicitado.</p>
-      @if (coberturaGrafica().length) {
-        <div class="relative min-w-0" [style.height.px]="alturaGrafica()">
-          <canvas baseChart type="bar" [data]="datosGrafica()" [options]="opcionesGrafica" [plugins]="complementosGrafica" role="img" aria-label="Gráfica de cobertura por unidad. Los valores están en la tabla siguiente."></canvas>
-        </div>
-      } @else {
-        <p class="text-sm text-slate-600">Sin claves evaluables para los filtros seleccionados.</p>
-      }
-      @if (ejecutivasVisibles().length) {
-        <div class="overflow-x-auto">
-          <table class="w-full text-left text-sm [&_td]:p-2 [&_th]:p-2">
-            <caption class="sr-only">Cobertura ejecutiva por unidad</caption>
-            <thead class="bg-slate-100"><tr>
-              <th scope="col">Jurisdicción</th><th scope="col">Unidad</th><th scope="col">CLUES</th>
-              <th scope="col">Claves solicitadas</th><th scope="col">Completas</th><th scope="col">Parciales</th>
-              <th scope="col">Sin surtimiento positivo</th><th scope="col">Cobertura de claves (%)</th>
-            </tr></thead>
-            <tbody>
-              @for (u of ejecutivasVisibles(); track u.clues) {
-                <tr class="border-t">
-                  <td>{{ u.jurisdiccion }}</td><td><span class="block max-w-56 truncate" [title]="u.nombre">{{ u.nombre }}</span></td><td>{{ u.clues }}</td>
-                  <td>{{ u.evaluables | number }}</td><td>{{ u.completas | number }}</td><td>{{ u.parciales | number }}</td><td>{{ u.sinPositivo | number }}</td>
-                  <td>{{ u.porcentaje === null ? 'N/D' : (u.porcentaje | number:'1.0-2') + '%' }}</td>
-                </tr>
-              }
-            </tbody>
-          </table>
-        </div>
-        @if (paginasEjecutivas().length > 1) {
-          <nav aria-label="Paginación de cobertura" class="flex flex-wrap gap-2 [&_button]:rounded [&_button]:border [&_button]:px-2 [&_button:enabled]:cursor-pointer [&_button:enabled:hover]:bg-slate-100 [&_button:disabled]:opacity-50 [&_button:focus-visible]:outline-emerald-700">
-            <button type="button" (click)="irPaginaEjecutiva(1)" [disabled]="paginaEjecutiva() === 1">Primero</button>
-            <button type="button" (click)="irPaginaEjecutiva(paginaEjecutiva() - 1)" [disabled]="paginaEjecutiva() === 1">Anterior</button>
-            <select aria-label="Seleccionar página de cobertura" class="cursor-pointer rounded border p-1 focus-visible:outline-emerald-700" [ngModel]="paginaEjecutiva()" (ngModelChange)="irPaginaEjecutiva($event)">
-              @for (p of paginasEjecutivas(); track p) { <option [ngValue]="p">Página {{ p }} de {{ paginasEjecutivas().length }}</option> }
-            </select>
-            <button type="button" (click)="irPaginaEjecutiva(paginaEjecutiva() + 1)" [disabled]="paginaEjecutiva() === paginasEjecutivas().length">Siguiente</button>
-            <button type="button" (click)="irPaginaEjecutiva(paginasEjecutivas().length)" [disabled]="paginaEjecutiva() === paginasEjecutivas().length">Último</button>
-          </nav>
-        }
-      }
-    </section>
-    @if (!visibles().length) { <p class="rounded-xl bg-slate-50 p-4">Sin solicitudes ni salidas para el periodo y los filtros seleccionados.</p> }
-    @if (visibles().length) {
-      <div class="hidden overflow-x-auto rounded-xl border md:block">
-        <table class="w-full text-left text-sm [&_td]:p-2 [&_th]:p-2">
-          <caption class="sr-only">Necesidades de Segundo Nivel</caption>
-          <thead class="bg-slate-100"><tr>
-            <th scope="col">Jurisdicción</th><th scope="col">Unidad</th>
-            <th scope="col">CLUES</th><th scope="col">Clave CNIS</th><th scope="col">Descripción</th>
-            <th scope="col">Tipo</th><th scope="col">Grupo(s)</th><th scope="col">Solicitado</th>
-            <th scope="col">Surtido</th><th scope="col">Surtido en</th>
-            <th scope="col">Cobertura</th><th scope="col">Surtido/solicitado</th>
-          </tr></thead>
-          <tbody>
-            @for (f of visibles(); track f.clues + '|' + f.clave) {
-              @let etiquetas = etiquetasInsumo()(f.clave);
-              <tr class="border-t"><td>{{ f.jurisdiccion }}</td><td>{{ f.nombre }}</td>
-                <td>{{ f.clues }}</td><td>{{ f.clave }}</td>
-                <td><span class="block max-w-56 truncate" [title]="f.descripcion || 'Sin descripción'">{{ f.descripcion || 'Sin descripción' }}</span></td>
-                <td><span class="block max-w-36 truncate" [title]="etiquetas[0]">{{ etiquetas[0] }}</span></td>
-                <td><span class="block max-w-48 truncate" [title]="etiquetas[1]">{{ etiquetas[1] }}</span></td>
-                <td>{{ f.cantidad | number }}</td><td>{{ f.surtido | number }}</td>
-                <td class="whitespace-nowrap">{{ formatearSalida(f.ultimaSalida) }}</td>
-                <td>{{ f.cobertura === null ? 'N/D' : (f.cobertura | number:'1.0-2') + '%' }}</td>
-                <td>{{ f.relacion === null ? 'N/D' : (f.relacion | number:'1.0-2') + '%' }}</td>
+  </form>
+
+  @if (error()) {
+    <p class="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800" role="alert">{{ error() }}</p>
+  }
+
+  <section class="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Resumen de Segundo Nivel">
+    <article class="rounded-2xl border border-slate-200 bg-white p-4">
+      <span class="block text-xs text-slate-500">Hospitales con solicitudes</span>
+      <strong class="mt-1 block text-2xl font-bold text-slate-950">{{ resultado().resumen.hospitales | number }}</strong>
+    </article>
+    <article class="rounded-2xl border border-slate-200 bg-white p-4">
+      <span class="block text-xs text-slate-500">Solicitudes V2 registradas</span>
+      <strong class="mt-1 block text-2xl font-bold text-slate-950">{{ resultado().resumen.solicitudes | number }}</strong>
+    </article>
+    <article class="rounded-2xl border border-slate-200 bg-white p-4">
+      <span class="block text-xs text-slate-500">Claves CNIS distintas</span>
+      <strong class="mt-1 block text-2xl font-bold text-slate-950">{{ resultado().resumen.clavesDistintas | number }}</strong>
+    </article>
+    <article class="rounded-2xl border border-slate-200 bg-white p-4">
+      <span class="block text-xs text-slate-500">Cantidad total solicitada *</span>
+      <strong class="mt-1 block text-2xl font-bold text-slate-950">{{ resultado().resumen.piezas | number }}</strong>
+      <small class="text-[11px] text-slate-500">* Agrega unidades heterogéneas</small>
+    </article>
+  </section>
+
+  <section>
+    <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+      <h3 class="text-lg font-bold text-slate-950">Detalle consolidado ({{ resultado().total | number }} renglones)</h3>
+      <small class="text-slate-600">Página {{ page() }} de {{ totalPaginas() }} · Intervalo {{ resultado().window.desde }} al {{ resultado().window.hasta }}</small>
+    </div>
+
+    @if (loading()) {
+      <p class="rounded-xl bg-slate-50 p-8 text-center text-sm text-slate-600">Construyendo el concentrado hospitalario…</p>
+    } @else if (!resultado().data.length) {
+      <p class="rounded-xl bg-slate-50 p-8 text-center text-sm text-slate-600">No existen solicitudes V2 de Segundo Nivel para el intervalo y filtros seleccionados.</p>
+    } @else {
+      <div class="hidden overflow-x-auto rounded-xl border border-slate-200 md:block">
+        <table class="min-w-full text-left text-sm">
+          <thead class="bg-slate-50 text-xs text-slate-700">
+            <tr>
+              <th class="p-3">Jurisdicción / Municipio</th>
+              <th class="p-3">Hospital / CLUES</th>
+              <th class="p-3">Clave CNIS / Descripción</th>
+              <th class="p-3">Tipo</th>
+              <th class="p-3 text-right">Solicitudes</th>
+              <th class="p-3 text-right">Cantidad solicitada</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-200 bg-white">
+            @for (row of resultado().data; track row.cluesimb + '|' + row.clave) {
+              <tr>
+                <td class="p-3 align-top">
+                  <strong class="block text-slate-900">{{ row.jurisdiccion }}</strong>
+                  <small class="text-slate-500">{{ row.municipio }}</small>
+                </td>
+                <td class="p-3 align-top">
+                  <strong class="block text-slate-900">{{ row.unidad }}</strong>
+                  <small class="text-slate-500">{{ row.cluesimb }}</small>
+                </td>
+                <td class="p-3 align-top">
+                  <strong class="block text-slate-900">{{ row.clave }}</strong>
+                  <small class="block text-slate-600">{{ row.descripcion || 'Descripción no disponible' }}</small>
+                  @if (row.presentacion) {
+                    <small class="block text-slate-500">{{ row.presentacion }}</small>
+                  }
+                </td>
+                <td class="p-3 align-top text-xs font-semibold text-slate-700">{{ row.tipoInsumo }}</td>
+                <td class="p-3 align-top text-right">{{ row.solicitudes | number }}</td>
+                <td class="p-3 align-top text-right font-bold text-slate-950">{{ row.piezas | number }}</td>
               </tr>
             }
           </tbody>
         </table>
       </div>
-      <ul class="space-y-2 md:hidden">
-        @for (f of visibles(); track f.clues + '|' + f.clave) {
-          @let etiquetas = etiquetasInsumo()(f.clave);
-          <li class="rounded-xl border p-3 text-sm">
-            <strong>{{ f.clave }}</strong>
-            <p class="truncate" [title]="f.descripcion || 'Sin descripción'">{{ f.descripcion || 'Sin descripción' }}</p>
-            <p class="break-words">Tipo: {{ etiquetas[0] }}</p>
-            <p class="break-words">Grupo(s): {{ etiquetas[1] }}</p>
-            <p>{{ f.nombre }} · {{ f.clues }}</p><p>Jurisdicción {{ f.jurisdiccion }}</p>
-            <p>Solicitado: {{ f.cantidad | number }} · Surtido: {{ f.surtido | number }}</p>
-            <p>Surtido en: {{ formatearSalida(f.ultimaSalida) }}</p>
-            <p>Cobertura: {{ f.cobertura === null ? 'N/D' : (f.cobertura | number:'1.0-2') + '%' }} · Surtido/solicitado: {{ f.relacion === null ? 'N/D' : (f.relacion | number:'1.0-2') + '%' }}</p>
-          </li>
+
+      <div class="grid gap-3 md:hidden">
+        @for (row of resultado().data; track row.cluesimb + '|' + row.clave) {
+          <article class="rounded-2xl border border-slate-200 bg-white p-4">
+            <small class="font-semibold text-emerald-700">{{ row.jurisdiccion }} · {{ row.municipio }}</small>
+            <h4 class="font-bold text-slate-950">{{ row.unidad }}</h4>
+            <small class="block text-slate-500">{{ row.cluesimb }}</small>
+            <p class="mt-2 text-sm font-semibold text-slate-900">{{ row.clave }} · {{ row.tipoInsumo }}</p>
+            <p class="text-xs text-slate-600">{{ row.descripcion || 'Descripción no disponible' }}</p>
+            @if (row.presentacion) {
+              <p class="text-xs text-slate-500">{{ row.presentacion }}</p>
+            }
+            <div class="mt-3 flex justify-between rounded-xl bg-slate-50 p-3 text-sm">
+              <span>{{ row.solicitudes | number }} {{ row.solicitudes === 1 ? 'solicitud' : 'solicitudes' }}</span>
+              <strong>{{ row.piezas | number }} solicitadas</strong>
+            </div>
+          </article>
         }
-      </ul>
-      <p class="text-sm text-slate-600">Mostrando {{ inicio() + 1 }}–{{ inicio() + visibles().length }} de {{ filas().length }} registros</p>
-      @if (totalPaginas() > 1) {
-        <nav aria-label="Paginación de necesidades" class="flex flex-wrap gap-2 [&_button]:rounded [&_button]:border [&_button]:px-2 [&_button:enabled]:cursor-pointer [&_button:enabled:hover]:bg-slate-100 [&_button:disabled]:cursor-not-allowed [&_button:disabled]:opacity-50 [&_button:focus-visible]:outline-emerald-700">
-          <button type="button" (click)="irPagina(1)" [disabled]="pagina() === 1">Primero</button>
-          <button type="button" (click)="irPagina(pagina() - 1)" [disabled]="pagina() === 1">Anterior</button>
-          <select aria-label="Seleccionar página" class="cursor-pointer rounded border p-1 hover:border-emerald-600 focus-visible:outline-emerald-700" [ngModel]="pagina()" (ngModelChange)="irPagina($event)">
-            @for (p of paginas(); track p) { <option [ngValue]="p">Página {{ p }} de {{ totalPaginas() }}</option> }
-          </select>
-          <button type="button" (click)="irPagina(pagina() + 1)" [disabled]="pagina() === totalPaginas()">Siguiente</button>
-          <button type="button" (click)="irPagina(totalPaginas())" [disabled]="pagina() === totalPaginas()">Último</button>
-        </nav>
-      }
+      </div>
     }
+
+    <div class="mt-3 flex justify-end gap-2">
+      <button type="button" class="min-h-11 rounded-xl border border-slate-300 px-4 text-sm font-semibold disabled:opacity-40"
+        (click)="irPagina(-1)" [disabled]="page() <= 1 || loading()">
+        Anterior
+      </button>
+      <button type="button" class="min-h-11 rounded-xl border border-slate-300 px-4 text-sm font-semibold disabled:opacity-40"
+        (click)="irPagina(1)" [disabled]="page() >= totalPaginas() || loading()">
+        Siguiente
+      </button>
+    </div>
+  </section>
+
+  @if (modalMatrizAbierto()) {
+    <div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4" (click)="cerrarModalMatriz()">
+      <div class="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl" role="dialog" aria-modal="true" aria-labelledby="modal-matriz-2n-titulo" (click)="$event.stopPropagation()">
+        <h3 id="modal-matriz-2n-titulo" class="text-xl font-bold text-slate-950">Matriz de distribución hospitalaria</h3>
+        <p class="mt-1 text-sm text-slate-600">Selecciona las fechas de captura de Solicitudes V2 (zona horaria America/Tijuana).</p>
+        <p class="mt-2 rounded-lg bg-amber-50 p-2.5 text-xs text-amber-900">
+          Las existencias de almacenes (AZM, AZT y AZE) corresponden al último corte cargado disponible, no al periodo histórico seleccionado.
+        </p>
+
+        <div class="mt-4 grid gap-4 sm:grid-cols-2">
+          <label class="grid gap-1 text-xs font-semibold text-slate-700">
+            <span>Desde</span>
+            <input type="date" name="matriz2nDesde" class="min-h-11 rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900"
+              [min]="minDesdeMatriz()" [max]="hoyTijuana"
+              [ngModel]="desdeMatriz()" (ngModelChange)="desdeMatriz.set($event)" />
+          </label>
+          <label class="grid gap-1 text-xs font-semibold text-slate-700">
+            <span>Hasta</span>
+            <input type="date" name="matriz2nHasta" class="min-h-11 rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900"
+              [min]="minHastaMatriz()" [max]="hoyTijuana"
+              [ngModel]="hastaMatriz()" (ngModelChange)="hastaMatriz.set($event)" />
+          </label>
+        </div>
+
+        @if (errorRangoMatriz()) {
+          <p class="mt-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800" role="alert">
+            {{ errorRangoMatriz() }}
+          </p>
+        }
+
+        <div class="mt-6 flex justify-end gap-2">
+          <button type="button" class="min-h-11 rounded-xl border border-slate-300 px-4 py-2 font-semibold text-slate-700 hover:bg-slate-50"
+            (click)="cerrarModalMatriz()" [disabled]="exportingMatriz()">
+            Cancelar
+          </button>
+          <button type="button" class="min-h-11 rounded-xl bg-sky-700 px-4 py-2 font-semibold text-white hover:bg-sky-800 disabled:opacity-50"
+            (click)="confirmarMatriz()" [disabled]="!rangoMatrizValido() || exportingMatriz()">
+            {{ exportingMatriz() ? 'Preparando matriz…' : 'Generar Excel' }}
+          </button>
+        </div>
+      </div>
+    </div>
   }
-  <details class="rounded-xl border p-4 text-sm">
-    <summary class="cursor-pointer font-semibold hover:text-emerald-800 focus-visible:outline-emerald-700">Alcance y metodología</summary>
-    <p class="mt-2">«Surtido en» indica la fecha del movimiento más reciente registrado en SAS hacia la unidad dentro del periodo seleccionado. La recepción física requiere confirmación.</p>
-    <p class="mt-2">La necesidad proviene de la bitácora. El surtido de este corte corresponde a las salidas SAS registradas desde AZM, AZT y AZE. La recepción física requiere confirmación. Las entregas directas documentadas en órdenes de suministro están pendientes de validación.</p>
-    <p class="mt-2">La cobertura limita el surtido aplicado a lo solicitado por unidad y clave. El indicador surtido/solicitado conserva el saldo neto completo, incluidos negativos y excedentes.</p>
-    <p class="mt-2">El modo mensual toma el periodo declarado. La ventana móvil toma la fecha de registro en Tijuana. Se acumulan ordinarias y extraordinarias por CLUES y CNIS.</p>
-    <p class="mt-2">Dentro del corte se conserva el primer registro entre cabeceras con mismo hash, unidad, periodo, tipo, insumos y detalle íntegro. Las variantes de captura se acumulan porque la bitácora carece de una relación de reemplazo.</p>
-    <p class="mt-2">La bitácora histórica comparte tablas entre flujos y el tipo de exportación no identifica la pantalla de captura. El universo autorizado de CLUES delimita los registros analizados.</p>
-    @if (informe(); as resultado) {
-      <p class="mt-2">Cabeceras del corte: {{ resultado.incluidas.length }} incluidas, {{ resultado.excluidas.length }} equivalentes excluidas y {{ resultado.sinDetalle.length }} sin detalle.</p>
-      <details class="mt-2">
-        <summary class="cursor-pointer font-semibold hover:text-emerald-800 focus-visible:outline-emerald-700">Trazabilidad de cabeceras del corte</summary>
-        <ul class="max-h-72 space-y-1 overflow-auto break-words pt-2">
-          @for (c of resultado.incluidas; track c.id) { <li>Incluida · {{ c.clues }} · {{ c.fecha }} · {{ c.tipo }} · {{ c.periodo || 'Sin periodo' }} · {{ c.id }}</li> }
-          @for (c of resultado.excluidas; track c.id) { <li>Equivalente excluida · {{ c.clues }} · {{ c.fecha }} · {{ c.tipo }} · {{ c.periodo }} · {{ c.id }} → {{ c.equivalenteA }}</li> }
-          @for (c of resultado.sinDetalle; track c.id) { <li>Sin detalle · {{ c.clues }} · {{ c.fecha }} · {{ c.tipo }} · {{ c.periodo || 'Sin periodo' }} · {{ c.id }}</li> }
-        </ul>
-      </details>
-    }
-  </details>
-</section>
+</div>

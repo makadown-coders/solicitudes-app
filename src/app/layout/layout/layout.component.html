@@ -1,5 +1,14 @@
 <!-- src/app/layout/layout/layout.component.html  -->
 <div class="container mx-auto p-4">
+  @if (mostrarAvisoSolicitudesV2) {
+    <aside class="mb-4 rounded-xl bg-rose-50 p-4 text-sm text-slate-800 ring-1 ring-rose-100"
+      aria-labelledby="aviso-solicitudes-v2">
+      <div>
+        <h2 id="aviso-solicitudes-v2" class="font-bold text-rose-900">Próximamente, Solicitudes V2 sustituirá este módulo</h2>
+        <p class="mt-1">Mientras tanto, puedes seguir usando esta pantalla para preparar tus solicitudes.</p>
+      </div>
+    </aside>
+  }
   <div class="relative flex items-center mb-4 border-b border-gray-300">
     <button class="px-4 py-2" [ngClass]="{
           'border-b-2 border-green-800 text-green-800 font-bold': activeTab === 'clues',

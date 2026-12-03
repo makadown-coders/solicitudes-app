@@ -1,19 +1,36 @@
+import { HttpErrorResponse } from '@angular/common/http';
+import { environment } from '../../../environments/environment';
 import { CommonModule } from '@angular/common';
-import { Component, ElementRef, QueryList, ViewChildren, computed, effect, inject, signal } from '@angular/core';
+import { Component, ElementRef, HostListener, OnInit, QueryList, ViewChildren, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { firstValueFrom } from 'rxjs';
-import { UniversoUnidad } from '../../models/universos-abasto.model';
+import { catchError, firstValueFrom, forkJoin, from, map, mergeMap, of, toArray } from 'rxjs';
+import type { Unidadv2 } from '../../models/articulo-solicitud';
+import type { UniversoUnidad } from '../../models/universos-abasto.model';
+import { UnidadesService } from '../../services/unidades.service';
+import { FeatureFlagsService } from '../../services/feature-flags.service';
 import { UniversosAbastoService } from '../../services/universos-abasto.service';
-import { EstadoCatalogoFiltro, SolicitudV2AnalisisOperativo, SolicitudV2Contexto, SolicitudV2Renglon, VistaSolicitudV2 } from './solicitudes-v2.model';
+import { ContenidoRegistroV2, EstadoCatalogoFiltro, SolicitudV2AnalisisOperativo, SolicitudV2ClaveInstitucional, SolicitudV2Contexto, SolicitudV2Renglon, SolicitudV2ResultadoRegistro, VistaSolicitudV2 } from './solicitudes-v2.model';
 import { SolicitudesV2ExcelService } from './solicitudes-v2-excel.service';
 import { SolicitudesV2OperativoService } from './solicitudes-v2-operativo.service';
+import { SolicitudesV2PresentacionComponent } from './solicitudes-v2-presentacion.component';
+import { FilaVistaPreviaV2, leerPrecargaV2 } from './solicitudes-v2-precarga';
+
+type OperacionPreparadaV2 = Readonly<{ operacionId: string; contenido: string }>;
+
+type DatosRenglonGuardado = Omit<SolicitudV2Renglon, 'clave' | 'claveNormalizada' | 'cantidad'>;
 
 type BorradorSolicitudV2 = {
   version: 1;
+  operacion?: OperacionPreparadaV2;
+  registroPendiente?: boolean;
+  registroConfirmado?: SolicitudV2ResultadoRegistro;
   unidadId: number;
+  cluesimb?: string;
+  nombreUnidad?: string;
+  iniciado?: boolean;
   periodo: string;
   responsableCaptura: string;
-  solicitud: Array<{ claveNormalizada: string; cantidad: number | null }>;
+  solicitud: Array<{ claveNormalizada: string; cantidad: number | null; excepcion?: boolean; datos?: DatosRenglonGuardado }>;
   seleccionCatalogo: string[];
   vista: VistaSolicitudV2;
   busqueda: string;
@@ -25,22 +42,35 @@ type BorradorSolicitudV2 = {
 @Component({
   selector: 'app-solicitudes-v2-page',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, SolicitudesV2PresentacionComponent],
   templateUrl: './solicitudes-v2-page.component.html',
   styleUrl: './solicitudes-v2-page.component.css',
 })
-export class SolicitudesV2PageComponent {
+export class SolicitudesV2PageComponent implements OnInit {
+  private readonly featureFlagsApi = inject(FeatureFlagsService);
   private readonly universosApi = inject(UniversosAbastoService);
+  private readonly unidadesApi = inject(UnidadesService);
   private readonly operativoApi = inject(SolicitudesV2OperativoService);
   private readonly excel = new SolicitudesV2ExcelService();
   private readonly pageSize = 100;
   private readonly borradorKey = 'solicitudes-v2:borrador:2027:v1';
-  private readonly restaurandoBorrador = signal(true);
-  private restauracionIntentada = false;
+  private consultaIdentificacion?: Promise<[Unidadv2[], UniversoUnidad[]]>;
+  private readonly unidadesElegibles = signal<Array<{ unidad: UniversoUnidad; cluesSsa: string }> | null>(null);
+  readonly busquedaUnidad = signal('');
+  readonly selectorUnidadAbierto = signal(false);
+  readonly opcionUnidadActiva = signal(-1);
+  readonly cargandoSelectorUnidad = signal(false);
+  readonly coincidenciasUnidad = computed(() => {
+    const termino = this.normalizarTexto(this.busquedaUnidad());
+    if (termino.length < 2 || this.contextoValido()) return [];
+    return (this.unidadesElegibles() ?? []).filter(({ unidad, cluesSsa }) =>
+      this.normalizarTexto(`${unidad.nombre} ${unidad.cluesimb} ${cluesSsa}`).includes(termino),
+    ).slice(0, 10);
+  });
+  readonly cluesCapturada = signal('');
 
   @ViewChildren('cantidadInput') private cantidadInputs!: QueryList<ElementRef<HTMLInputElement>>;
 
-  readonly unidades = signal<UniversoUnidad[]>([]);
   readonly contexto = signal<SolicitudV2Contexto>({
     unidad: null,
     periodo: '',
@@ -51,9 +81,21 @@ export class SolicitudesV2PageComponent {
   readonly miSolicitud = signal<SolicitudV2Renglon[]>([]);
   readonly seleccionCatalogo = signal<Set<string>>(new Set());
   readonly vista = signal<VistaSolicitudV2>('CATALOGO');
+  readonly periodoRevision = signal<{ estado: 'cargando' | 'error' } | { estado: 'disponible'; periodo: string }>({ estado: 'cargando' });
+  private readonly operacionPreparada = signal<OperacionPreparadaV2 | null>(null);
+  readonly registroPendiente = signal(false);
+  readonly puedeLimpiarCaptura = computed(() => this.universoCargado()
+    && !this.cargandoUniverso() && !this.confirmandoSolicitud() && !this.simulandoEnvio()
+    && !this.generandoExcelInstitucional() && !this.descargandoExcel() && !this.descargandoExcelInterno()
+    && (this.miSolicitud().length > 0 || this.seleccionCatalogo().size > 0 || !!this.registroConfirmado()));
+  private readonly verificacionRegistro = signal<{ contenido: string; errores: string[] } | null>(null);
+  private readonly errorPreparacion = signal('');
   readonly cargandoUnidades = signal(false);
   readonly cargandoUniverso = signal(false);
   readonly universoCargado = signal(false);
+  readonly restaurandoSesion = signal(false);
+  readonly avisoRestauracion = signal('');
+  private readonly catalogoDiferido = signal(false);
   readonly errorUnidades = signal('');
   readonly errorUniverso = signal('');
   readonly cambiosSinGuardar = signal(false);
@@ -63,6 +105,44 @@ export class SolicitudesV2PageComponent {
   readonly simulacionCompletada = signal(false);
   readonly analisisOperativo = signal<SolicitudV2AnalisisOperativo | null>(null);
   readonly errorExcel = signal('');
+  readonly enProduccion = environment.production;
+  readonly confirmandoSolicitud = signal(false);
+  readonly mensajeConfirmacion = signal('');
+  readonly errorConfirmacion = signal('');
+  private readonly registroConfirmado = signal<SolicitudV2ResultadoRegistro | null>(null);
+  readonly estadoEntregaAbasto = computed(() => {
+    const estado = this.registroConfirmado()?.entrega?.estado;
+    switch (estado) {
+      case 'ACEPTADA_HTTP': return 'El servicio de envío de Abasto aceptó la copia. La recepción final aún no está confirmada.';
+      case 'OMITIDA_REGISTRO_REUTILIZADO': return 'Se recuperó el folio. No se volvió a enviar la copia de Abasto.';
+      case 'DESTINO_NO_CONFIGURADO': return 'El destino de Abasto no está configurado. El registro se confirmó sin enviar la copia.';
+      case 'TIMEOUT':
+      case 'INCIERTA': return 'No se pudo confirmar el resultado del envío de la copia de Abasto. No se reintentó automáticamente.';
+      case undefined: return '';
+      default: return 'La copia de Abasto no se pudo enviar. El registro y su folio se conservaron.';
+    }
+  });
+  readonly puedeConfirmarSolicitud = computed(() => {
+    const payload = this.payloadRegistro();
+    return !!payload && this.vista() === 'REVISION' && !this.confirmandoSolicitud()
+      && !this.generandoExcelInstitucional()
+      && (!this.enProduccion || (this.recepcionHabilitada() && !this.registroConfirmado()));
+  });
+  readonly generandoExcelInstitucional = signal(false);
+  readonly errorExcelInstitucional = signal('');
+  readonly mostrarClaveExterna = signal(false);
+  readonly claveExterna = signal('');
+  readonly buscandoClaveExterna = signal(false);
+  readonly resultadoClaveExterna = signal<SolicitudV2ClaveInstitucional | null>(null);
+  readonly mensajeClaveExterna = signal('');
+  private secuenciaClaveExterna = 0;
+  private secuenciaPrecarga = 0;
+  readonly mostrandoPrecarga = signal(false);
+  readonly leyendoPrecarga = signal(false);
+  readonly errorPrecarga = signal('');
+  readonly avisoPrecarga = signal('');
+  readonly vistaPreviaPrecarga = signal<FilaVistaPreviaV2[]>([]);
+  readonly reemplazosPrecarga = signal<Set<string>>(new Set());
 
   readonly busqueda = signal('');
   readonly tipoInsumo = signal('');
@@ -70,7 +150,7 @@ export class SolicitudesV2PageComponent {
   readonly pagina = signal(1);
 
   readonly tiposInsumo = computed(() =>
-    [...new Set(this.renglones().map(row => row.tipoInsumo).filter(Boolean))]
+    [...new Set(this.renglones().flatMap(row => row.tipoInsumo ? [row.tipoInsumo] : []))]
       .sort((a, b) => a.localeCompare(b, 'es')),
   );
 
@@ -115,7 +195,7 @@ export class SolicitudesV2PageComponent {
       }
     }
     return {
-      disponibles: this.renglones().length,
+      disponibles: this.catalogoDiferido() ? this.contexto().unidad?.totalClaves ?? 0 : this.renglones().length,
       seleccionadas: this.miSolicitud().length,
       pendientes,
       cero,
@@ -125,15 +205,36 @@ export class SolicitudesV2PageComponent {
   });
 
   readonly articulosExportables = computed(() =>
-    this.miSolicitud().filter(row => row.cantidad !== null && row.cantidad > 0),
+    this.miSolicitud().filter(row => !row.porRevisar && row.cantidad !== null
+      && Number.isInteger(row.cantidad) && row.cantidad >= 0 && row.cantidad <= 99999),
   );
+  readonly articulosAnalizables = computed(() =>
+    this.articulosExportables().filter(row => !row.fueraUniverso && row.cantidad! > 0),
+  );
+  readonly resumenPrecarga = computed(() => {
+    const filas = this.vistaPreviaPrecarga();
+    const identificadas = new Map(filas.flatMap(f => f.renglon ? [[f.renglon.claveNormalizada, f.renglon] as const] : []));
+    const fuera = [...identificadas.values()].filter(r => r.fueraUniverso).length;
+    return {
+      filas: filas.length, identificadas: identificadas.size, dentro: identificadas.size - fuera, fuera,
+      porRevisar: filas.filter(f => !f.renglon).length,
+      duplicadas: filas.filter(f => f.duplicada).length,
+      invalidas: filas.filter(f => f.cantidad === null).length,
+    };
+  });
+  readonly aplicablesPrecarga = computed(() => this.vistaPreviaPrecarga().filter(f =>
+    f.renglon && !f.duplicada && f.cantidad !== null && (
+      f.cantidadActual === undefined || this.reemplazosPrecarga().has(f.renglon.claveNormalizada)
+    ),
+  ));
+
+  readonly claveExternaAgregada = computed(() => {
+    const clave = this.resultadoClaveExterna()?.clave ?? this.claveExterna();
+    return this.clavesAgregadas().has(this.normalizarClave(clave));
+  });
 
   readonly clavesAgregadas = computed(() =>
     new Set(this.miSolicitud().map(row => row.claveNormalizada)),
-  );
-
-  readonly omitidasExcel = computed(() =>
-    this.miSolicitud().length - this.articulosExportables().length,
   );
 
   readonly paginaCompletaSeleccionada = computed(() => {
@@ -145,63 +246,352 @@ export class SolicitudesV2PageComponent {
 
   readonly contextoValido = computed(() => {
     const ctx = this.contexto();
-    return !!ctx.unidad && /^2027-(0[1-9]|1[0-2])$/.test(ctx.periodo);
+    return !!ctx.unidad && ctx.unidad.cluesimb?.trim().toUpperCase() === this.cluesCapturada();
+  });
+  readonly recepcionHabilitada = signal(false);
+  private readonly cluesInstitucional = computed(() =>
+    this.contextoValido() ? this.contexto().unidad?.cluesimb?.trim().toUpperCase() : undefined,
+  );
+
+  readonly revisionRegistro = computed(() => {
+    const unidadId = this.contexto().unidad?.id;
+    const cluesimb = this.cluesInstitucional();
+    const capturista = this.contexto().responsableCaptura.trim();
+    const errores: string[] = [];
+    const claves = new Set<string>();
+    const articulos: Array<{ clave: string; cantidad: number }> = [];
+    if (!unidadId || !Number.isInteger(unidadId) || unidadId > 2147483647 || unidadId < 1
+      || !cluesimb || !/^[A-Z]{5}[0-9]{6}$/.test(cluesimb)) {
+      errores.push('Verifica la identificación institucional del hospital.');
+    }
+    if (capturista.length > 255) errores.push('El nombre de capturista debe tener como máximo 255 caracteres.');
+    for (const row of this.miSolicitud()) {
+      const clave = this.normalizarClave(row.clave);
+      const cantidad = row.cantidad;
+      if (claves.has(clave)) errores.push(`La clave ${clave} está duplicada. Revisa Mi solicitud.`);
+      claves.add(clave);
+      if (row.porRevisar) errores.push(`La clave ${clave} requiere una ficha institucional sin ambigüedad.`);
+      if (cantidad === 0) continue;
+      if (cantidad === null) {
+        errores.push(`Captura una cantidad para la clave ${clave} o quítala de Mi solicitud.`);
+        continue;
+      }
+      if (!Number.isInteger(cantidad) || cantidad < 1 || cantidad > 99999) {
+        errores.push(`La cantidad de ${clave} debe ser un entero entre 1 y 99,999.`);
+      } else if (!/^[0-9]+(?:\.[0-9]+)*$/.test(clave) || clave.length > 50
+        || /^080\.[0-9]{3}\.[0-9]{4}\.00$|^080[0-9]{7}00$/.test(clave)) {
+        errores.push(`Revisa el formato de la clave ${clave}.`);
+      } else if (!row.porRevisar) {
+        articulos.push({ clave, cantidad });
+      }
+    }
+    articulos.sort((a, b) => a.clave < b.clave ? -1 : a.clave > b.clave ? 1 : 0);
+    const contenido: ContenidoRegistroV2 | null = errores.length || !unidadId || !cluesimb || !articulos.length
+      ? null : { unidadId, cluesimb, ...(capturista ? { capturista } : {}), articulos };
+    return { contenido, errores, firma: contenido ? JSON.stringify(contenido) : null };
+  });
+
+  readonly erroresRegistro = computed(() => {
+    const { firma, errores } = this.revisionRegistro();
+    const verificacion = this.verificacionRegistro();
+    return [
+      ...errores,
+      ...(firma && verificacion?.contenido === firma ? verificacion.errores : []),
+      ...(this.errorPreparacion() ? [this.errorPreparacion()] : []),
+    ];
+  });
+
+  readonly payloadRegistro = computed(() => {
+    const operacion = this.operacionPreparada();
+    const verificacion = this.verificacionRegistro();
+    if (!operacion || operacion.contenido !== this.revisionRegistro().firma
+      || operacion.contenido !== verificacion?.contenido || verificacion.errores.length) return null;
+    const contenido = JSON.parse(operacion.contenido) as ContenidoRegistroV2;
+    const articulos = Object.freeze(contenido.articulos.map(articulo => Object.freeze(articulo)));
+    return Object.freeze({ ...contenido, articulos, operacionId: operacion.operacionId });
   });
 
   constructor() {
-    effect(() => {
-      const estado = {
-        universoCargado: this.universoCargado(),
-        contexto: this.contexto(),
-        solicitud: this.miSolicitud(),
-        seleccion: this.seleccionCatalogo(),
-        vista: this.vista(),
-        busqueda: this.busqueda(),
-        tipoInsumo: this.tipoInsumo(),
-        estadoCatalogo: this.estadoCatalogo(),
-        pagina: this.pagina(),
-        restaurando: this.restaurandoBorrador(),
-      };
-      if (!estado.restaurando && estado.universoCargado) this.guardarBorrador(estado);
+    effect(onCleanup => {
+      const clues = this.cluesInstitucional();
+      this.recepcionHabilitada.set(false);
+      if (!clues) return;
+      const consulta = this.featureFlagsApi.consultarRecepcionSolicitudesV2(clues).subscribe({
+        next: respuesta => this.recepcionHabilitada.set(
+          respuesta?.ok === true && respuesta.flags?.['SEGUNDO_NIVEL_SOLICITUDES_V2_ENABLED'] === true,
+        ),
+        error: () => this.recepcionHabilitada.set(false),
+      });
+      onCleanup(() => consulta.unsubscribe());
     });
-    void this.cargarUnidades();
+    effect(onCleanup => {
+      this.periodoRevision.set({ estado: 'cargando' });
+      if (!this.universoCargado() || this.vista() !== 'REVISION') return;
+      const consulta = this.operativoApi.consultarPeriodoActual().subscribe({
+        next: respuesta => this.periodoRevision.set(
+          typeof respuesta?.periodo === 'string' && respuesta.periodo.trim()
+            ? { estado: 'disponible', periodo: respuesta.periodo } : { estado: 'error' },
+        ),
+        error: () => this.periodoRevision.set({ estado: 'error' }),
+      });
+      onCleanup(() => consulta.unsubscribe());
+    });
+    effect(onCleanup => {
+      if (!this.universoCargado() || this.vista() !== 'REVISION') return;
+      const { contenido, firma } = this.revisionRegistro();
+      this.verificacionRegistro.set(null);
+      if (!contenido || !firma) return;
+
+      const consulta = this.consultarFichasRegistro(contenido).subscribe(resultados =>
+        this.verificacionRegistro.set({ contenido: firma, errores: resultados.flatMap(r => 'error' in r ? [r.error] : []) }),
+      );
+      onCleanup(() => consulta.unsubscribe());
+    });
+    effect(() => {
+      if (!this.universoCargado() || this.registroPendiente() || this.registroConfirmado()) return;
+      const { firma } = this.revisionRegistro();
+      const operacion = this.operacionPreparada();
+      const verificacion = this.verificacionRegistro();
+      this.errorPreparacion.set('');
+      if (operacion && operacion.contenido !== firma) this.operacionPreparada.set(null);
+      if (!firma || operacion?.contenido === firma || this.vista() !== 'REVISION'
+        || verificacion?.contenido !== firma || verificacion.errores.length) return;
+      try {
+        this.operacionPreparada.set(Object.freeze({ operacionId: crypto.randomUUID(), contenido: firma }));
+      } catch {
+        this.errorPreparacion.set('No se pudo generar el identificador de operación en este navegador. Tu borrador se conserva.');
+      }
+    });
+    effect(() => this.persistirSesion());
   }
 
-  async cargarUnidades(): Promise<void> {
-    this.cargandoUnidades.set(true);
+  ngOnInit(): void {
+    void this.restaurarSesion();
+  }
+
+  @HostListener('window:pagehide')
+  persistirSesion(): void {
+    const contexto = this.contexto();
+    if (!contexto.unidad || !this.contextoValido() || this.restaurandoSesion()) return;
+    if (this.universoCargado()) {
+      this.guardarBorrador({
+        contexto, operacion: this.operacionPreparada(), solicitud: this.miSolicitud(),
+        seleccion: this.seleccionCatalogo(), vista: this.vista(), busqueda: this.busqueda(),
+        tipoInsumo: this.tipoInsumo(), estadoCatalogo: this.estadoCatalogo(), pagina: this.pagina(),
+      });
+    } else {
+      const previo = this.leerBorrador();
+      if (previo && (previo.unidadId !== contexto.unidad.id || previo.iniciado !== false)) return;
+      if (!previo && this.tieneBorradorLocal()) return;
+      this.escribirBorrador({
+        version: 1, unidadId: contexto.unidad.id, cluesimb: this.cluesCapturada(),
+        nombreUnidad: contexto.unidad.nombre, iniciado: false,
+        periodo: contexto.periodo, responsableCaptura: contexto.responsableCaptura,
+        solicitud: [], seleccionCatalogo: [], vista: 'CATALOGO', busqueda: '',
+        tipoInsumo: '', estadoCatalogo: 'TODAS', pagina: 1,
+      });
+    }
+  }
+
+  private tieneBorradorLocal(): boolean {
+    try {
+      return localStorage.getItem(this.borradorKey) !== null;
+    } catch {
+      return false;
+    }
+  }
+
+  async restaurarSesion(): Promise<void> {
+    if (this.restaurandoSesion() || this.universoCargado()) return;
+    this.avisoRestauracion.set('');
+    const borrador = this.leerBorrador();
+    if (!borrador) {
+      if (this.tieneBorradorLocal()) this.avisoRestauracion.set('El borrador local está incompleto o dañado. Se conservó en este navegador.');
+      return;
+    }
+    this.restaurandoSesion.set(true);
+    try {
+      const [, unidades] = await this.consultarIdentificacion();
+      const candidatas = unidades.filter(unidad => unidad.id === borrador.unidadId);
+      const clues = this.normalizarClave(candidatas[0]?.cluesimb ?? '');
+      if (candidatas.length !== 1 || !clues || (borrador.cluesimb && borrador.cluesimb !== clues)) {
+        this.avisoRestauracion.set('La unidad del borrador ya no coincide con el directorio institucional. Se conservaron sus cantidades.');
+        return;
+      }
+      this.cluesCapturada.set(clues);
+      await this.identificarUnidad(borrador.unidadId);
+      if (!this.contextoValido()) {
+        this.avisoRestauracion.set('No se pudo validar la unidad del borrador. Se conservaron sus cantidades.');
+        return;
+      }
+      this.busquedaUnidad.set(`${this.contexto().unidad?.nombre} · ${clues}`);
+      this.contexto.update(ctx => ({ ...ctx, responsableCaptura: borrador.responsableCaptura }));
+      if (borrador.iniciado === false) return;
+
+      if (borrador.vista !== 'CATALOGO' && borrador.solicitud.length
+        && borrador.solicitud.every(item => item.datos)) {
+        this.operacionPreparada.set(borrador.operacion ?? null);
+        this.restaurarConfirmacion(borrador.registroConfirmado);
+        this.registroPendiente.set(borrador.registroPendiente === true);
+        this.renglones.set([]);
+        this.catalogoDiferido.set(true);
+        await this.restaurarBorrador(borrador, borrador.unidadId);
+        this.universoCargado.set(true);
+      } else {
+        await this.cargarUniverso();
+      }
+    } catch {
+      this.avisoRestauracion.set('No se pudo consultar el directorio para restaurar la sesión. Tu borrador sigue guardado.');
+    } finally {
+      this.restaurandoSesion.set(false);
+    }
+  }
+
+  private consultarIdentificacion(): Promise<[Unidadv2[], UniversoUnidad[]]> {
+    return this.consultaIdentificacion ??= Promise.all([
+      firstValueFrom(this.unidadesApi.load({ skipLoader: true })),
+      firstValueFrom(this.universosApi.listarUnidades()).then(respuesta => respuesta.data ?? []),
+    ]).catch(error => {
+      this.consultaIdentificacion = undefined;
+      throw error;
+    });
+  }
+
+  async abrirSelectorUnidad(): Promise<void> {
+    if (this.contextoValido() || this.busquedaUnidad().trim().length < 2) return;
+    this.selectorUnidadAbierto.set(true);
+    if (this.cargandoSelectorUnidad() || this.unidadesElegibles()) return;
+    this.cargandoSelectorUnidad.set(true);
     this.errorUnidades.set('');
     try {
-      const response = await firstValueFrom(this.universosApi.listarUnidades());
-      this.unidades.set(response.data ?? []);
-      await this.restaurarBorrador();
+      const [directorio, autorizadas] = await this.consultarIdentificacion();
+      const elegibles = autorizadas.flatMap(unidad => {
+        const clues = unidad.cluesimb?.trim().toUpperCase();
+        if (!clues || !/^[A-Z]{5}[0-9]{6}$/.test(clues)) return [];
+        const coincidencias = directorio.filter(u => u.cluesimb.trim().toUpperCase() === clues);
+        if (coincidencias.length !== 1 || !this.esUnidadSegundoNivel(coincidencias[0])
+          || autorizadas.filter(u => u.cluesimb?.trim().toUpperCase() === clues).length !== 1) return [];
+        return [{ unidad, cluesSsa: unidad.cluessa || coincidencias[0].cluesssa || '' }];
+      });
+      this.unidadesElegibles.set(elegibles.sort((a, b) => a.unidad.nombre.localeCompare(b.unidad.nombre, 'es-MX')));
     } catch {
-      this.errorUnidades.set('No fue posible consultar los hospitales con universo.');
+      this.errorUnidades.set('No fue posible consultar las unidades. Vuelve a intentar la búsqueda.');
+    } finally {
+      this.cargandoSelectorUnidad.set(false);
+    }
+  }
+
+  buscarUnidad(termino: string): void {
+    this.busquedaUnidad.set(termino);
+    this.actualizarClues('');
+    this.opcionUnidadActiva.set(-1);
+    this.selectorUnidadAbierto.set(false);
+    void this.abrirSelectorUnidad();
+  }
+
+  cerrarSelectorUnidad(): void {
+    this.selectorUnidadAbierto.set(false);
+    this.opcionUnidadActiva.set(-1);
+  }
+
+  navegarSelectorUnidad(evento: KeyboardEvent): void {
+    if (evento.key === 'Escape') {
+      this.cerrarSelectorUnidad();
+      return;
+    }
+    const opciones = this.coincidenciasUnidad();
+    if (!opciones.length || !this.selectorUnidadAbierto()) return;
+    const indice = this.opcionUnidadActiva();
+    if (evento.key === 'ArrowDown' || evento.key === 'ArrowUp') {
+      evento.preventDefault();
+      const siguiente = evento.key === 'ArrowDown'
+        ? (indice + 1) % opciones.length : indice <= 0 ? opciones.length - 1 : indice - 1;
+      this.opcionUnidadActiva.set(siguiente);
+      document.getElementById(`solicitudes-v2-unidad-${siguiente}`)?.scrollIntoView({ block: 'nearest' });
+    } else if (evento.key === 'Enter' && indice >= 0) {
+      evento.preventDefault();
+      void this.seleccionarUnidad(opciones[indice].unidad);
+    }
+  }
+
+  async seleccionarUnidad(unidad: UniversoUnidad): Promise<void> {
+    if (!this.coincidenciasUnidad().some(opcion => opcion.unidad === unidad)) return;
+    this.cerrarSelectorUnidad();
+    this.actualizarClues(unidad.cluesimb ?? '');
+    await this.identificarUnidad();
+    if (this.contextoValido()) this.busquedaUnidad.set(`${unidad.nombre} · ${unidad.cluesimb}`);
+  }
+
+  private esUnidadSegundoNivel(unidad: Unidadv2): boolean {
+    return unidad.esSegundoNivel ?? (unidad.nivelAtencion.trim().toUpperCase() === 'SEGUNDO NIVEL');
+  }
+
+  actualizarClues(valor: string): void {
+    if (this.cargandoUnidades() || this.cargandoUniverso() || this.universoCargado()) return;
+    const clues = valor.trim().toUpperCase();
+    if (clues === this.cluesCapturada()) return;
+    this.cluesCapturada.set(clues);
+    this.contexto.update(ctx => ({ ...ctx, unidad: null, periodo: '' }));
+    this.errorUnidades.set('');
+    this.errorUniverso.set('');
+  }
+
+  async identificarUnidad(unidadEsperada?: number): Promise<void> {
+    if (this.cargandoUnidades() || this.cargandoUniverso() || this.universoCargado()) return;
+    const clues = this.cluesCapturada();
+    if (!/^[A-Z]{5}[0-9]{6}$/.test(clues)) {
+      this.errorUnidades.set('Captura una CLUES IMSS-Bienestar válida, por ejemplo BCIMB000010.');
+      return;
+    }
+    this.cargandoUnidades.set(true);
+    this.errorUnidades.set('');
+    this.errorUniverso.set('');
+    this.contexto.update(ctx => ({ ...ctx, unidad: null, periodo: '' }));
+    try {
+      const [directorio, unidadesConUniverso] = await this.consultarIdentificacion();
+      const coincidencias = directorio.filter(u => u.cluesimb.trim().toUpperCase() === clues);
+      if (!coincidencias.length) {
+        this.errorUnidades.set('No se encontró una unidad institucional con esa CLUES IMSS-Bienestar.');
+        return;
+      }
+      const institucional = coincidencias[0];
+      if (coincidencias.length !== 1 || !this.esUnidadSegundoNivel(institucional)) {
+        this.errorUnidades.set('La CLUES no corresponde de forma inequívoca a una unidad de Segundo Nivel.');
+        return;
+      }
+      const autorizadas = unidadesConUniverso.filter(u => u.cluesimb?.trim().toUpperCase() === clues);
+      if (autorizadas.length !== 1 || (unidadEsperada !== undefined && autorizadas[0].id !== unidadEsperada)) {
+        this.errorUnidades.set('La unidad no está habilitada para Solicitudes V2 de Segundo Nivel.');
+        return;
+      }
+      const unidad = autorizadas[0];
+      const previo = this.leerBorrador();
+      this.contexto.update(ctx => ({
+        ...ctx, unidad,
+        periodo: previo?.unidadId === unidad.id ? previo.periodo : '',
+        responsableCaptura: ctx.responsableCaptura || (previo?.unidadId === unidad.id ? previo.responsableCaptura : ''),
+      }));
+    } catch {
+      this.errorUnidades.set('No fue posible verificar la unidad institucional. Intenta nuevamente.');
     } finally {
       this.cargandoUnidades.set(false);
     }
   }
 
-  seleccionarUnidad(unidadId: string | number): void {
-    const id = Number(unidadId);
-    const nuevaUnidad = this.unidades().find(unidad => unidad.id === id) ?? null;
-    const actual = this.contexto().unidad;
-    if (actual?.id === nuevaUnidad?.id) return;
-
-    if (this.cambiosSinGuardar() && !window.confirm(
-      'Cambiar de hospital descartará el borrador y las cantidades capturadas. ¿Deseas continuar?',
-    )) return;
-
-    this.contexto.update(ctx => ({ ...ctx, unidad: nuevaUnidad }));
-    this.reiniciarUniverso();
-  }
-
-  actualizarPeriodo(periodo: string): void {
-    if (periodo === this.contexto().periodo) return;
-    if (this.cambiosSinGuardar() && !window.confirm(
-      'Cambiar el periodo descartará el borrador y las cantidades capturadas. ¿Deseas continuar?',
-    )) return;
-    this.contexto.update(ctx => ({ ...ctx, periodo }));
-    if (this.universoCargado()) this.reiniciarUniverso();
+  volverAIdentificacion(): void {
+    if (this.registroPendiente() || this.confirmandoSolicitud() || this.cargandoUniverso() || this.simulandoEnvio() || this.descargandoExcel() || this.descargandoExcelInterno()) return;
+    this.persistirSesion();
+    this.universoCargado.set(false);
+    this.catalogoDiferido.set(false);
+    this.cerrarClaveExterna();
+    this.cerrarPrecarga();
+    this.avisoPrecarga.set('');
+    // El borrador local permanece disponible para la misma unidad.
+    this.contexto.update(ctx => ({ ...ctx, unidad: null, periodo: '', responsableCaptura: '' }));
+    this.cambiosSinGuardar.set(false);
+    this.actualizarClues('');
+    this.busquedaUnidad.set('');
+    this.cerrarSelectorUnidad();
   }
 
   actualizarResponsable(responsableCaptura: string): void {
@@ -211,10 +601,26 @@ export class SolicitudesV2PageComponent {
   async cargarUniverso(): Promise<void> {
     const unidad = this.contexto().unidad;
     if (!unidad || !this.contextoValido() || this.cargandoUniverso()) return;
-    if (this.cambiosSinGuardar() && !window.confirm(
-      'Recargar el universo descartará el borrador y las cantidades capturadas. ¿Deseas continuar?',
-    )) return;
+    if (this.universoCargado()) {
+      if (this.catalogoDiferido()) await this.abrirCatalogoDiferido(unidad.id);
+      return;
+    }
+    const borrador = this.leerBorrador();
+    if (borrador?.registroPendiente && borrador.unidadId !== unidad.id) {
+      this.avisoRestauracion.set('Primero verifica el resultado del registro pendiente del borrador anterior.');
+      return;
+    }
+    if (((borrador && borrador.unidadId !== unidad.id && (borrador.solicitud.length || borrador.seleccionCatalogo.length))
+        || (!borrador && this.tieneBorradorLocal()))
+      && !window.confirm('Continuar reemplazará el borrador local. ¿Deseas continuar?')) {
+      if (borrador) await this.restaurarSesion();
+      return;
+    }
 
+    this.operacionPreparada.set(borrador?.unidadId === unidad.id ? borrador.operacion ?? null : null);
+    this.restaurarConfirmacion(borrador?.unidadId === unidad.id ? borrador.registroConfirmado : undefined);
+    this.registroPendiente.set(borrador?.unidadId === unidad.id && borrador.registroPendiente === true);
+    this.verificacionRegistro.set(null);
     this.cargandoUniverso.set(true);
     this.errorUniverso.set('');
     this.errorExcel.set('');
@@ -223,43 +629,15 @@ export class SolicitudesV2PageComponent {
     this.renglones.set([]);
 
     try {
-      const primera = await firstValueFrom(this.universosApi.listarClaves(unidad.id, {
-        page: 1,
-        pageSize: this.pageSize,
-        activo: true,
-      }));
-      const totalEsperado = primera.pagination.total;
-      const recuperados = [...primera.data];
-
-      for (let page = 2; page <= primera.pagination.totalPages; page++) {
-        const response = await firstValueFrom(this.universosApi.listarClaves(unidad.id, {
-          page,
-          pageSize: this.pageSize,
-          activo: true,
-        }));
-        if (response.pagination.total !== totalEsperado) {
-          throw new Error('El universo cambió durante la consulta. Vuelve a intentarlo.');
-        }
-        recuperados.push(...response.data);
-      }
-
-      const unicos = new Map<string, SolicitudV2Renglon>();
-      for (const row of recuperados) {
-        const claveNormalizada = this.normalizarClave(row.clave);
-        if (!claveNormalizada || unicos.has(claveNormalizada)) continue;
-        unicos.set(claveNormalizada, { ...row, claveNormalizada, cantidad: null });
-      }
-      if (recuperados.length !== totalEsperado || unicos.size !== totalEsperado) {
-        throw new Error('No fue posible validar el universo completo. No se mostrará una carga parcial.');
-      }
-
-      this.renglones.set([...unicos.values()]);
+      this.renglones.set(await this.consultarCatalogo(unidad.id));
+      this.catalogoDiferido.set(false);
       this.miSolicitud.set([]);
       this.seleccionCatalogo.set(new Set());
       this.vista.set('CATALOGO');
-      this.universoCargado.set(true);
       this.cambiosSinGuardar.set(false);
       this.limpiarFiltros();
+      if (borrador?.unidadId === unidad.id) await this.restaurarBorrador(borrador, unidad.id);
+      this.universoCargado.set(true);
     } catch (error) {
       this.renglones.set([]);
       this.errorUniverso.set(
@@ -268,6 +646,264 @@ export class SolicitudesV2PageComponent {
     } finally {
       this.cargandoUniverso.set(false);
     }
+  }
+
+  private async consultarCatalogo(unidadId: number): Promise<SolicitudV2Renglon[]> {
+    const primera = await firstValueFrom(this.universosApi.listarClaves(unidadId, {
+      page: 1,
+      pageSize: this.pageSize,
+      activo: true,
+    }));
+    const totalEsperado = primera.pagination.total;
+    const recuperados = [...primera.data];
+
+    for (let page = 2; page <= primera.pagination.totalPages; page++) {
+      const response = await firstValueFrom(this.universosApi.listarClaves(unidadId, {
+        page,
+        pageSize: this.pageSize,
+        activo: true,
+      }));
+      if (response.pagination.total !== totalEsperado) {
+        throw new Error('El universo cambió durante la consulta. Vuelve a intentarlo.');
+      }
+      recuperados.push(...response.data);
+    }
+
+    const unicos = new Map<string, SolicitudV2Renglon>();
+    for (const row of recuperados) {
+      const claveNormalizada = this.normalizarClave(row.clave);
+      if (!claveNormalizada || unicos.has(claveNormalizada)) continue;
+      unicos.set(claveNormalizada, { ...row, claveNormalizada, cantidad: null });
+    }
+    if (recuperados.length !== totalEsperado || unicos.size !== totalEsperado) {
+      throw new Error('No fue posible validar el universo completo. No se mostrará una carga parcial.');
+    }
+
+    return [...unicos.values()];
+  }
+
+  private async abrirCatalogoDiferido(unidadId: number): Promise<void> {
+    this.cargandoUniverso.set(true);
+    this.errorUniverso.set('');
+    try {
+      const catalogo = await this.consultarCatalogo(unidadId);
+      if (!this.catalogoDiferido() || this.contexto().unidad?.id !== unidadId) return;
+      this.renglones.set(catalogo);
+      const claves = new Set(catalogo.map(row => row.claveNormalizada));
+      this.seleccionCatalogo.update(seleccion => new Set([...seleccion].filter(clave => claves.has(clave))));
+      this.pagina.set(Math.min(this.pagina(), this.totalPaginas()));
+      this.catalogoDiferido.set(false);
+      this.vista.set('CATALOGO');
+    } catch (error) {
+      this.errorUniverso.set(error instanceof Error ? error.message : 'No fue posible consultar el catálogo.');
+    } finally {
+      this.cargandoUniverso.set(false);
+    }
+  }
+
+  actualizarClaveExterna(clave: string): void {
+    this.secuenciaClaveExterna++;
+    this.claveExterna.set(this.normalizarClave(clave));
+    this.resultadoClaveExterna.set(null);
+    this.mensajeClaveExterna.set('');
+    this.buscandoClaveExterna.set(false);
+  }
+
+  cerrarClaveExterna(): void {
+    this.mostrarClaveExterna.set(false);
+    this.actualizarClaveExterna('');
+  }
+
+  async buscarClaveExterna(): Promise<void> {
+    const unidad = this.contexto().unidad;
+    const clave = this.claveExterna();
+    if (!unidad || !this.universoCargado() || this.buscandoClaveExterna()) return;
+    if (clave.length > 50 || !/^[0-9]+(?:\.[0-9]+)*$/.test(clave)) {
+      this.mensajeClaveExterna.set('Captura una clave completa con números y puntos.');
+      return;
+    }
+    const secuencia = ++this.secuenciaClaveExterna;
+    this.resultadoClaveExterna.set(null);
+    this.mensajeClaveExterna.set('');
+    if (this.claveExternaAgregada()) {
+      this.mensajeClaveExterna.set('La clave ya está en Mi solicitud. Puedes editar su cantidad allí.');
+      return;
+    }
+    if (this.renglones().some(row => row.claveNormalizada === clave)) {
+      this.mensajeClaveExterna.set('La clave pertenece al universo. Agrégala desde el catálogo.');
+      return;
+    }
+    this.buscandoClaveExterna.set(true);
+    try {
+      const resultado = await firstValueFrom(this.operativoApi.consultarClave(unidad.id, clave));
+      if (secuencia !== this.secuenciaClaveExterna) return;
+      this.resultadoClaveExterna.set(resultado);
+      if (this.claveExternaAgregada()) {
+        this.mensajeClaveExterna.set('La clave ya está en Mi solicitud. Puedes editar su cantidad allí.');
+      } else if (resultado.perteneceUniverso) {
+        this.mensajeClaveExterna.set('La clave pertenece al universo. Consulta su disponibilidad en el catálogo.');
+      } else if (resultado.estado === 'AMBIGUA') {
+        this.mensajeClaveExterna.set('Clave por revisar: se encontraron fichas institucionales ambiguas.');
+      } else if (resultado.estado !== 'IDENTIFICADA') {
+        this.mensajeClaveExterna.set('Clave por revisar: no se encontró una ficha institucional.');
+      }
+    } catch {
+      if (secuencia === this.secuenciaClaveExterna) {
+        this.mensajeClaveExterna.set('No fue posible verificar la clave. Intenta nuevamente.');
+      }
+    } finally {
+      if (secuencia === this.secuenciaClaveExterna) this.buscandoClaveExterna.set(false);
+    }
+  }
+
+  agregarClaveExterna(input: HTMLInputElement): void {
+    const resultado = this.resultadoClaveExterna();
+    if (!this.universoCargado() || resultado?.estado !== 'IDENTIFICADA'
+      || resultado.perteneceUniverso || this.claveExternaAgregada()) return;
+    const cantidad = Number(input.value);
+    if (!/^\d+$/.test(input.value) || !Number.isSafeInteger(cantidad) || cantidad < 0 || cantidad > 99999) {
+      this.mensajeClaveExterna.set('La cantidad debe ser un número entero entre 0 y 99999.');
+      return;
+    }
+    this.miSolicitud.update(rows => [...rows, this.crearRenglonExterno(resultado.clave, cantidad, resultado)]);
+    this.simulacionCompletada.set(false);
+    this.analisisOperativo.set(null);
+    this.errorExcel.set('');
+    this.cambiosSinGuardar.set(true);
+    this.cerrarClaveExterna();
+    this.cambiarVista('SOLICITUD');
+  }
+
+  private crearRenglonExterno(clave: string, cantidad: number | null, dato?: SolicitudV2ClaveInstitucional): SolicitudV2Renglon {
+    const validado = dato?.estado === 'IDENTIFICADA';
+    const canonica = validado ? dato.clave : clave;
+    return {
+      clave: canonica, claveNormalizada: this.normalizarClave(canonica), cantidad,
+      descripcion: validado ? dato.descripcion : null,
+      presentacion: validado ? dato.presentacion : null,
+      tipoInsumo: validado ? dato.tipoInsumo : null,
+      cpm: validado ? dato.cpm : null,
+      cpmRegistrado: validado && dato.cpm !== null,
+      activo: false,
+      correspondenciaArticulo: validado && dato.correspondenciaArticulo,
+      fueraUniverso: dato?.perteneceUniverso === false,
+      porRevisar: !validado || dato.perteneceUniverso,
+    };
+  }
+
+  cerrarPrecarga(): void {
+    this.secuenciaPrecarga++;
+    this.mostrandoPrecarga.set(false);
+    this.leyendoPrecarga.set(false);
+    this.errorPrecarga.set('');
+    this.vistaPreviaPrecarga.set([]);
+    this.reemplazosPrecarga.set(new Set());
+  }
+
+  async prepararPrecarga(input: HTMLInputElement): Promise<void> {
+    const archivo = input.files?.[0];
+    input.value = '';
+    const unidad = this.contexto().unidad;
+    if (!archivo || !unidad || !this.universoCargado()) return;
+    const secuencia = ++this.secuenciaPrecarga;
+    this.leyendoPrecarga.set(true);
+    this.vistaPreviaPrecarga.set([]);
+    this.reemplazosPrecarga.set(new Set());
+    this.errorPrecarga.set('');
+    this.avisoPrecarga.set('');
+    try {
+      const filas = await leerPrecargaV2(archivo);
+      if (secuencia !== this.secuenciaPrecarga) return;
+      const catalogo = new Map(this.renglones().map(row => [row.claveNormalizada, row]));
+      const claves = [...new Set(filas.map(f => f.clave).filter(Boolean))];
+      const resultados = new Map<string, { renglon: SolicitudV2Renglon | null; motivo: string }>();
+      let siguiente = 0;
+      const resolver = async () => {
+        while (secuencia === this.secuenciaPrecarga && siguiente < claves.length) {
+          const clave = claves[siguiente++];
+          const local = catalogo.get(clave);
+          if (local) {
+            resultados.set(clave, { renglon: local, motivo: '' });
+            continue;
+          }
+          try {
+            const dato = await firstValueFrom(this.operativoApi.consultarClave(unidad.id, clave));
+            const vigente = catalogo.get(this.normalizarClave(dato.clave));
+            if (vigente) resultados.set(clave, { renglon: vigente, motivo: '' });
+            else if (dato.estado === 'IDENTIFICADA' && !dato.perteneceUniverso) {
+              resultados.set(clave, { renglon: this.crearRenglonExterno(clave, null, dato), motivo: '' });
+            } else resultados.set(clave, {
+              renglon: null,
+              motivo: dato.estado === 'AMBIGUA' ? 'Ficha institucional ambigua.'
+                : dato.perteneceUniverso ? 'La clave pertenece al universo, pero no está disponible en el catálogo activo.'
+                : 'Sin ficha institucional identificable.',
+            });
+          } catch {
+            resultados.set(clave, { renglon: null, motivo: 'No fue posible verificar la clave.' });
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(6, claves.length) }, resolver));
+      if (secuencia !== this.secuenciaPrecarga) return;
+
+      const actuales = new Map(this.miSolicitud().map(row => [row.claveNormalizada, row.cantidad]));
+      const repeticiones = new Map<string, number>();
+      const identidad = (clave: string) => resultados.get(clave)?.renglon?.claveNormalizada ?? clave;
+      for (const fila of filas) {
+        if (!fila.clave) continue;
+        const id = identidad(fila.clave);
+        repeticiones.set(id, (repeticiones.get(id) ?? 0) + 1);
+      }
+      this.vistaPreviaPrecarga.set(filas.map(fila => ({
+        ...fila,
+        renglon: resultados.get(fila.clave)?.renglon ?? null,
+        duplicada: (repeticiones.get(identidad(fila.clave)) ?? 0) > 1,
+        motivo: resultados.get(fila.clave)?.motivo ?? 'La clave está vacía o su formato no es válido.',
+        cantidadActual: actuales.get(identidad(fila.clave)),
+      })));
+    } catch (error) {
+      if (secuencia === this.secuenciaPrecarga) {
+        this.errorPrecarga.set(error instanceof Error ? error.message : 'No fue posible leer la precarga.');
+      }
+    } finally {
+      if (secuencia === this.secuenciaPrecarga) this.leyendoPrecarga.set(false);
+    }
+  }
+
+  autorizarReemplazoPrecarga(clave: string, autorizado: boolean): void {
+    this.reemplazosPrecarga.update(actual => {
+      const siguiente = new Set(actual);
+      if (autorizado) siguiente.add(clave);
+      else siguiente.delete(clave);
+      return siguiente;
+    });
+  }
+
+  aplicarPrecarga(): void {
+    if (!this.universoCargado() || this.leyendoPrecarga() || !this.mostrandoPrecarga()) return;
+    const actuales = new Map(this.miSolicitud().map(row => [row.claveNormalizada, row]));
+    const aplicadas = new Set<string>();
+    let cambiaron = 0;
+    for (const fila of this.aplicablesPrecarga()) {
+      if (!fila.renglon || fila.cantidad === null) continue;
+      const clave = fila.renglon.claveNormalizada;
+      if (actuales.get(clave)?.cantidad !== fila.cantidadActual) {
+        cambiaron++;
+        continue;
+      }
+      actuales.set(clave, { ...fila.renglon, cantidad: fila.cantidad });
+      aplicadas.add(clave);
+    }
+    if (aplicadas.size) {
+      this.miSolicitud.set([...actuales.values()]);
+      this.seleccionCatalogo.update(seleccion => new Set([...seleccion].filter(clave => !aplicadas.has(clave))));
+      this.simulacionCompletada.set(false);
+      this.analisisOperativo.set(null);
+      this.errorExcel.set('');
+      this.cambiosSinGuardar.set(true);
+    }
+    this.cerrarPrecarga();
+    this.avisoPrecarga.set(`Precarga aplicada: ${aplicadas.size} claves. ${cambiaron ? `Se conservaron ${cambiaron} cantidades que cambiaron durante la revisión.` : ''}`.trim());
   }
 
   actualizarCantidad(row: SolicitudV2Renglon, input: HTMLInputElement): void {
@@ -337,7 +973,48 @@ export class SolicitudesV2PageComponent {
   }
 
   cambiarVista(vista: VistaSolicitudV2): void {
+    if (this.confirmandoSolicitud()) return;
+    if (vista === 'CATALOGO' && this.catalogoDiferido()) {
+      void this.cargarUniverso();
+      return;
+    }
+    if (vista === 'REVISION') {
+      const invalida = this.cantidadInputs?.find(campo => !campo.nativeElement.validity.valid);
+      if (invalida) {
+        invalida.nativeElement.reportValidity();
+        return;
+      }
+    }
     this.vista.set(vista);
+  }
+
+  limpiarCaptura(): void {
+    if (this.registroPendiente() || !this.puedeLimpiarCaptura()) return;
+    const claves = new Set([...this.miSolicitud().map(row => row.claveNormalizada), ...this.seleccionCatalogo()]);
+    if (!window.confirm(`¿Limpiar la captura de ${claves.size} ${claves.size === 1 ? 'clave seleccionada' : 'claves seleccionadas'}? Se perderán las cantidades capturadas.`)) return;
+
+    this.miSolicitud.set([]);
+    this.seleccionCatalogo.set(new Set());
+    this.operacionPreparada.set(null);
+    this.verificacionRegistro.set(null);
+    this.restaurarConfirmacion();
+    this.errorConfirmacion.set('');
+    this.errorExcel.set('');
+    this.errorExcelInstitucional.set('');
+    this.simulacionCompletada.set(false);
+    this.analisisOperativo.set(null);
+    this.cambiosSinGuardar.set(false);
+    this.cerrarClaveExterna();
+    this.cerrarPrecarga();
+    this.avisoPrecarga.set('');
+    this.cantidadInputs?.forEach(({ nativeElement }) => {
+      nativeElement.value = '';
+      nativeElement.setCustomValidity('');
+    });
+    this.limpiarFiltros();
+    this.vista.set('CATALOGO');
+    this.persistirSesion();
+    if (this.catalogoDiferido()) void this.cargarUniverso();
   }
 
   estaAgregada(claveNormalizada: string): boolean {
@@ -442,7 +1119,8 @@ export class SolicitudesV2PageComponent {
 
   async simularEnvio(): Promise<void> {
     if (this.simulandoEnvio()) return;
-    const articulos = this.articulosExportables();
+    const exportables = this.articulosExportables();
+    const articulos = this.articulosAnalizables();
     if (articulos.length === 0) {
       this.errorExcel.set('Captura al menos una cantidad mayor que cero para simular el envío.');
       return;
@@ -456,8 +1134,9 @@ export class SolicitudesV2PageComponent {
       const unidadId = this.contexto().unidad?.id;
       if (!unidadId) throw new Error('No hay una unidad seleccionada.');
       const analisis = await firstValueFrom(this.operativoApi.obtenerAnalisis(unidadId, articulos));
-      const buffer = await this.excel.generarExcelOperativo(this.contexto(), articulos, analisis);
+      const buffer = await this.excel.generarExcelOperativo(this.contexto(), exportables, analisis);
       if (buffer.byteLength === 0) throw new Error('El libro generado está vacío.');
+      if (this.articulosExportables() !== exportables) return;
       this.analisisOperativo.set(analisis);
       this.simulacionCompletada.set(true);
     } catch {
@@ -467,11 +1146,161 @@ export class SolicitudesV2PageComponent {
     }
   }
 
+  private consultarFichasRegistro(contenido: ContenidoRegistroV2) {
+    type Resultado = { error: string } | { ficha: SolicitudV2ClaveInstitucional; clave: string; cantidad: number };
+    return from(contenido.articulos).pipe(
+      mergeMap(({ clave, cantidad }) => this.operativoApi.consultarClave(contenido.unidadId, clave).pipe(
+        map((ficha): Resultado => {
+          if (ficha.estado === 'AMBIGUA') return { error: `La clave ${clave} tiene una ficha institucional ambigua.` };
+          if (ficha.estado !== 'IDENTIFICADA' || this.normalizarClave(ficha.clave) !== clave) {
+            return { error: `No se encontró una correspondencia institucional inequívoca para ${clave}.` };
+          }
+          return { ficha, clave, cantidad };
+        }),
+        catchError(() => of({ error: `No se pudo verificar la clave ${clave}. Vuelve a abrir Revisión para reintentar.` })),
+      ), 6),
+      toArray(),
+    );
+  }
+
+  async confirmarSolicitud(): Promise<void> {
+    const payload = this.payloadRegistro();
+    if (!payload || !this.puedeConfirmarSolicitud()) return;
+    const confirmacion = this.enProduccion
+      ? '¿Confirmas el envío para revisión de las claves y cantidades capturadas?'
+      : '¿Descargar una copia de prueba con las claves y cantidades revisadas?';
+    if (!window.confirm(confirmacion)) return;
+
+    this.confirmandoSolicitud.set(true);
+    this.mensajeConfirmacion.set('');
+    this.errorConfirmacion.set('');
+    const yaPendiente = this.registroPendiente();
+    // Guardar antes de POST conserva la operación si se cierra o recarga la pestaña durante la petición.
+    if (this.enProduccion) this.registroPendiente.set(true);
+    this.persistirSesion();
+    try {
+      if (!this.enProduccion) {
+        await this.descargarExcelInstitucional(true);
+        if (!this.errorExcelInstitucional()) {
+          this.mensajeConfirmacion.set('Copia de prueba preparada para descarga. No se registró ni se envió una solicitud.');
+        }
+        return;
+      }
+
+      const resultado = await firstValueFrom(this.operativoApi.registrar(payload));
+      if (resultado?.estado !== 'REGISTRADA' || resultado.operacionId !== payload.operacionId
+        || typeof resultado.folio !== 'string' || !resultado.folio.trim() || typeof resultado.reutilizada !== 'boolean') {
+        this.errorConfirmacion.set('La respuesta no permite confirmar el registro. Se conservó la misma operación.');
+        return;
+      }
+      this.registroPendiente.set(false);
+      this.restaurarConfirmacion({ estado: 'REGISTRADA', folio: resultado.folio,
+        operacionId: resultado.operacionId, reutilizada: resultado.reutilizada,
+        ...(resultado.entrega ? { entrega: { estado: resultado.entrega.estado } } : {}) });
+      try {
+        this.descargarCopiaRegistrada(resultado.archivoHospital);
+      } catch {
+        this.errorConfirmacion.set('No se pudo descargar la copia del hospital. El registro y su folio se conservaron.');
+      }
+    } catch (error) {
+      if (this.enProduccion && !yaPendiente && this.esRechazoDeRegistro(error)) this.registroPendiente.set(false);
+      this.errorConfirmacion.set(this.mensajeErrorRegistro(error));
+    } finally {
+      this.confirmandoSolicitud.set(false);
+      this.persistirSesion();
+    }
+  }
+
+  private descargarCopiaRegistrada(archivo: SolicitudV2ResultadoRegistro['archivoHospital']): void {
+    if (!archivo?.contenidoBase64 || !/^[a-z0-9-]+\.xlsx$/i.test(archivo.nombreArchivo)) {
+      throw new Error('Copia hospitalaria no disponible.');
+    }
+    const bytes = Uint8Array.from(atob(archivo.contenidoBase64), caracter => caracter.charCodeAt(0));
+    if (bytes[0] !== 80 || bytes[1] !== 75) throw new Error('Copia hospitalaria inválida.');
+    const enlace = document.createElement('a');
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    enlace.href = url;
+    enlace.download = archivo.nombreArchivo;
+    try {
+      enlace.click();
+    } finally {
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+    }
+  }
+
+  private restaurarConfirmacion(registro?: SolicitudV2ResultadoRegistro): void {
+    this.registroConfirmado.set(registro ?? null);
+    this.mensajeConfirmacion.set(registro ? (registro.reutilizada
+      ? `Esta operación ya estaba registrada con el folio ${registro.folio}.`
+      : `Registro confirmado con el folio ${registro.folio}.`) : '');
+  }
+
+  private esRechazoDeRegistro(error: unknown): boolean {
+    if (!(error instanceof HttpErrorResponse)) return false;
+    const codigo = error.error?.code;
+    return [400, 403, 422].includes(error.status)
+      || (error.status === 409 && ['RECEPCION_CERRADA', 'OPERACION_EN_CONFLICTO', 'COLISION_BITACORA'].includes(codigo))
+      || (error.status === 503 && codigo === 'REGISTRO_V2_NO_DISPONIBLE');
+  }
+
+  private mensajeErrorRegistro(error: unknown): string {
+    if (!(error instanceof HttpErrorResponse)) return 'No se pudo confirmar el resultado. Tu borrador sigue guardado.';
+    const codigo = error.error?.code;
+    if (codigo === 'RECEPCION_CERRADA') return 'La recepción de solicitudes está cerrada. Tu borrador sigue guardado.';
+    if (codigo === 'OPERACION_EN_CONFLICTO') return 'La operación ya está asociada a un contenido distinto. Tu borrador sigue guardado.';
+    if (error.status === 503) return 'El servicio de registro aún no está disponible. Tu borrador sigue guardado.';
+    if ([400, 403, 422].includes(error.status)) {
+      return 'El registro rechazó la identificación o los datos de la solicitud. Revisa la unidad, las claves y cantidades.';
+    }
+    if (error.status === 409) return 'El registro encontró un conflicto. Tu borrador sigue guardado.';
+    return 'No se pudo confirmar el resultado. Se conservó la misma operación y no se reintentó automáticamente.';
+  }
+
+  async descargarExcelInstitucional(soloHospital = false): Promise<void> {
+    const payload = this.payloadRegistro();
+    const contexto = this.contexto();
+    if (!payload || this.vista() !== 'REVISION' || this.generandoExcelInstitucional()) return;
+    this.generandoExcelInstitucional.set(true);
+    this.errorExcelInstitucional.set('');
+    try {
+      const { periodo, resultados } = await firstValueFrom(forkJoin({
+        periodo: this.operativoApi.consultarPeriodoActual().pipe(
+          map(respuesta => respuesta?.periodo?.trim()),
+          catchError(() => of(undefined)),
+        ),
+        resultados: this.consultarFichasRegistro(payload),
+      }));
+      if (!periodo) {
+        this.errorExcelInstitucional.set('No se pudo consultar el periodo de la solicitud. Intenta descargarla nuevamente.');
+        return;
+      }
+      const articulos = [];
+      for (const resultado of resultados) {
+        if ('error' in resultado) {
+          this.errorExcelInstitucional.set(resultado.error);
+          return;
+        }
+        articulos.push(resultado);
+      }
+      const contextoExcel = { ...contexto, periodo, responsableCaptura: payload.capturista ?? '' };
+      const buffer = await this.excel.generarExcelInstitucional(contextoExcel, payload.cluesimb, articulos, soloHospital);
+      if (this.vista() !== 'REVISION' || this.payloadRegistro()?.operacionId !== payload.operacionId) {
+        this.errorExcelInstitucional.set('La solicitud cambió durante la generación. Vuelve a revisar las cantidades antes de descargar.');
+        return;
+      }
+      this.excel.descargar(buffer, contextoExcel, 'INSTITUCIONAL');
+    } catch {
+      this.errorExcelInstitucional.set('No fue posible generar la solicitud. Tu borrador se conserva.');
+    } finally {
+      this.generandoExcelInstitucional.set(false);
+    }
+  }
+
   async descargarExcel(): Promise<void> {
-    if (this.descargandoExcel() || !this.simulacionCompletada()) return;
+    if (this.descargandoExcel()) return;
     const articulos = this.articulosExportables();
     if (articulos.length === 0) {
-      this.errorExcel.set('Captura al menos una cantidad mayor que cero para descargar el Excel.');
+      this.errorExcel.set('Captura al menos una cantidad en una clave identificada para descargar el Excel.');
       return;
     }
 
@@ -555,20 +1384,6 @@ export class SolicitudesV2PageComponent {
     }
   }
 
-  private reiniciarUniverso(): void {
-    localStorage.removeItem(this.borradorKey);
-    this.renglones.set([]);
-    this.miSolicitud.set([]);
-    this.seleccionCatalogo.set(new Set());
-    this.vista.set('CATALOGO');
-    this.universoCargado.set(false);
-    this.cambiosSinGuardar.set(false);
-    this.simulacionCompletada.set(false);
-    this.errorExcel.set('');
-    this.errorUniverso.set('');
-    this.limpiarFiltros();
-  }
-
   private normalizarClave(clave: string): string {
     return (clave ?? '').trim().toUpperCase();
   }
@@ -580,6 +1395,7 @@ export class SolicitudesV2PageComponent {
 
   private guardarBorrador(estado: {
     contexto: SolicitudV2Contexto;
+    operacion: OperacionPreparadaV2 | null;
     solicitud: SolicitudV2Renglon[];
     seleccion: Set<string>;
     vista: VistaSolicitudV2;
@@ -590,14 +1406,28 @@ export class SolicitudesV2PageComponent {
   }): void {
     const unidadId = estado.contexto.unidad?.id;
     if (!unidadId) return;
+    const registroConfirmado = this.registroConfirmado();
     const borrador: BorradorSolicitudV2 = {
       version: 1,
       unidadId,
+      cluesimb: this.cluesCapturada(),
+      nombreUnidad: estado.contexto.unidad?.nombre,
+      iniciado: true,
+      ...(estado.operacion ? { operacion: estado.operacion } : {}),
+      ...(this.registroPendiente() ? { registroPendiente: true } : {}),
+      ...(registroConfirmado ? { registroConfirmado } : {}),
       periodo: estado.contexto.periodo,
       responsableCaptura: estado.contexto.responsableCaptura,
       solicitud: estado.solicitud.map(row => ({
         claveNormalizada: row.claveNormalizada,
         cantidad: row.cantidad,
+        ...(row.fueraUniverso || row.porRevisar ? { excepcion: true } : {}),
+        datos: {
+          descripcion: row.descripcion, presentacion: row.presentacion, tipoInsumo: row.tipoInsumo,
+          cpm: row.cpm, cpmRegistrado: row.cpmRegistrado, activo: row.activo,
+          correspondenciaArticulo: row.correspondenciaArticulo,
+          fueraUniverso: row.fueraUniverso, porRevisar: row.porRevisar,
+        },
       })),
       seleccionCatalogo: [...estado.seleccion],
       vista: estado.vista,
@@ -606,6 +1436,10 @@ export class SolicitudesV2PageComponent {
       estadoCatalogo: estado.estadoCatalogo,
       pagina: estado.pagina,
     };
+    this.escribirBorrador(borrador);
+  }
+
+  private escribirBorrador(borrador: BorradorSolicitudV2): void {
     try {
       localStorage.setItem(this.borradorKey, JSON.stringify(borrador));
     } catch {
@@ -613,46 +1447,37 @@ export class SolicitudesV2PageComponent {
     }
   }
 
-  private async restaurarBorrador(): Promise<void> {
-    if (this.restauracionIntentada) return;
-    this.restauracionIntentada = true;
-    const borrador = this.leerBorrador();
-    if (!borrador) {
-      this.restaurandoBorrador.set(false);
-      return;
+  private async restaurarBorrador(borrador: BorradorSolicitudV2, unidadId: number): Promise<void> {
+    const catalogo = new Map(this.renglones().map(row => [row.claveNormalizada, row]));
+    const filas: SolicitudV2Renglon[] = [];
+    for (const item of borrador.solicitud) {
+      const row = catalogo.get(item.claveNormalizada);
+      if (row) {
+        filas.push({ ...row, cantidad: item.cantidad });
+      } else if (item.datos && (this.catalogoDiferido() || item.excepcion)) {
+        filas.push({ ...item.datos, clave: item.claveNormalizada, claveNormalizada: item.claveNormalizada, cantidad: item.cantidad });
+      } else {
+        let dato: SolicitudV2ClaveInstitucional | undefined;
+        try {
+          dato = await firstValueFrom(this.operativoApi.consultarClave(unidadId, item.claveNormalizada));
+        } catch {
+          // Se conserva la cantidad local para que pueda revisarse más adelante.
+        }
+        const externo = this.crearRenglonExterno(item.claveNormalizada, item.cantidad, dato);
+        filas.push(externo);
+      }
     }
-    const unidad = this.unidades().find(item => item.id === borrador.unidadId);
-    if (!unidad) {
-      localStorage.removeItem(this.borradorKey);
-      this.restaurandoBorrador.set(false);
-      return;
-    }
-
-    this.contexto.set({
-      unidad,
-      periodo: borrador.periodo,
-      responsableCaptura: borrador.responsableCaptura,
-      tipoPedido: 'Ordinario',
-    });
-    await this.cargarUniverso();
-    if (this.universoCargado()) {
-      const catalogo = new Map(this.renglones().map(row => [row.claveNormalizada, row]));
-      this.miSolicitud.set(borrador.solicitud.flatMap(item => {
-        const row = catalogo.get(item.claveNormalizada);
-        return row ? [{ ...row, cantidad: item.cantidad }] : [];
-      }));
-      this.seleccionCatalogo.set(new Set(
-        borrador.seleccionCatalogo.filter(clave => catalogo.has(clave)),
-      ));
-      this.busqueda.set(borrador.busqueda);
-      this.tipoInsumo.set(borrador.tipoInsumo);
-      this.estadoCatalogo.set(borrador.estadoCatalogo);
-      this.pagina.set(Math.min(Math.max(1, borrador.pagina), this.totalPaginas()));
-      this.vista.set(borrador.vista === 'REVISION' && this.miSolicitud().length === 0
-        ? 'CATALOGO' : borrador.vista);
-      this.cambiosSinGuardar.set(this.miSolicitud().length > 0 || this.seleccionCatalogo().size > 0);
-    }
-    this.restaurandoBorrador.set(false);
+    this.miSolicitud.set(filas);
+    this.seleccionCatalogo.set(new Set(
+      borrador.seleccionCatalogo.filter(clave => this.catalogoDiferido() || catalogo.has(clave)),
+    ));
+    this.busqueda.set(borrador.busqueda);
+    this.tipoInsumo.set(borrador.tipoInsumo);
+    this.estadoCatalogo.set(borrador.estadoCatalogo);
+    this.pagina.set(this.catalogoDiferido() ? borrador.pagina : Math.min(borrador.pagina, this.totalPaginas()));
+    this.vista.set(borrador.vista === 'REVISION' && this.miSolicitud().length === 0
+      ? 'CATALOGO' : borrador.vista);
+    this.cambiosSinGuardar.set(this.miSolicitud().length > 0 || this.seleccionCatalogo().size > 0);
   }
 
   private leerBorrador(): BorradorSolicitudV2 | null {
@@ -661,16 +1486,37 @@ export class SolicitudesV2PageComponent {
       if (!raw) return null;
       const value = JSON.parse(raw) as Partial<BorradorSolicitudV2>;
       if (value.version !== 1 || !Number.isInteger(value.unidadId)
-        || !/^2027-(0[1-9]|1[0-2])$/.test(value.periodo ?? '')
+        || !/^(?:2027-(0[1-9]|1[0-2]))?$/.test(value.periodo ?? '')
         || !Array.isArray(value.solicitud) || !Array.isArray(value.seleccionCatalogo)) return null;
-      const solicitud = value.solicitud.filter(item =>
+      if (!value.solicitud.every(item =>
         typeof item?.claveNormalizada === 'string'
-        && (item.cantidad === null || (Number.isSafeInteger(item.cantidad) && item.cantidad! >= 0 && item.cantidad! <= 99999)),
-      );
+        && !!item.claveNormalizada.trim() && (item.cantidad === null || Number.isFinite(item.cantidad)),
+      )) return null;
+      const solicitud = value.solicitud.map(item => {
+        const { datos, ...resto } = item;
+        const datosValidos = datos && [datos.descripcion, datos.presentacion, datos.tipoInsumo]
+          .every(texto => texto == null || typeof texto === 'string')
+          && (datos.cpm == null || Number.isFinite(datos.cpm))
+          && (datos.fueraUniverso === undefined || typeof datos.fueraUniverso === 'boolean')
+          && (datos.porRevisar === undefined || typeof datos.porRevisar === 'boolean');
+        return datosValidos ? { ...resto, datos } : resto;
+      });
+      const registro = value.registroConfirmado;
       return {
         version: 1,
         unidadId: value.unidadId!,
-        periodo: value.periodo!,
+        cluesimb: typeof value.cluesimb === 'string' ? this.normalizarClave(value.cluesimb) : undefined,
+        nombreUnidad: typeof value.nombreUnidad === 'string' ? value.nombreUnidad : undefined,
+        iniciado: value.iniciado !== false || solicitud.length > 0 || value.seleccionCatalogo.length > 0,
+        registroPendiente: value.registroPendiente === true,
+        ...(registro?.estado === 'REGISTRADA' && typeof registro.folio === 'string' && registro.folio.trim()
+          && typeof registro.reutilizada === 'boolean' && typeof registro.operacionId === 'string'
+          && registro.operacionId === value.operacion?.operacionId ? { registroConfirmado: registro } : {}),
+        ...(typeof value.operacion?.contenido === 'string'
+          && typeof value.operacion.operacionId === 'string'
+          && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value.operacion.operacionId)
+          ? { operacion: Object.freeze(value.operacion) } : {}),
+        periodo: value.periodo ?? '',
         responsableCaptura: typeof value.responsableCaptura === 'string' ? value.responsableCaptura : '',
         solicitud,
         seleccionCatalogo: value.seleccionCatalogo.filter((clave): clave is string => typeof clave === 'string'),

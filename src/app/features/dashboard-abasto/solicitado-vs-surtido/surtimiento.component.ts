@@ -2,18 +2,21 @@ import { Component, WritableSignal, computed, inject, signal } from '@angular/co
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import { Consulta, Fila, Informe, Modalidad, Ventana } from '../../../models/SurtimientoPrimerNivel';
+import { Consulta, Fila, Informe, PresetVentana, RangoFechas, ZonaAlmacen } from '../../../models/SurtimientoPrimerNivel';
 import { SurtimientoPrimerNivelService } from '../../../services/surtimiento-primer-nivel.service';
 import { agregarHojasProgramaticas } from './surtimiento-excel-programas';
 
 @Component({standalone:true,imports:[CommonModule,FormsModule,RouterLink],templateUrl:'./surtimiento.component.html',styleUrl:'./surtimiento.component.css'})
 export class SurtimientoComponent {
   private api=inject(SurtimientoPrimerNivelService);
-  mes=new Intl.DateTimeFormat('en-CA',{year:'numeric',month:'2-digit',timeZone:'America/Tijuana'}).format(new Date());
-  modalidad:Modalidad='MES_CALENDARIO';
-  inicioMovil='';
-  zona='';
-  ventanas:Ventana[]=[];
+  readonly todasZonas: ZonaAlmacen[] = ['AZM', 'AZT', 'AZE'];
+  readonly hoyTijuana = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'America/Tijuana' }).format(new Date());
+  readonly mesActualTijuana = this.hoyTijuana.slice(0, 7);
+  mes = this.mesActualTijuana;
+  preset: PresetVentana = 'MES_OPERATIVO';
+  zona: ZonaAlmacen | '' = '';
+  ventanaSolicitudes: RangoFechas = { desde: '', hasta: '' };
+  ventanaSalidas: RangoFechas = { desde: '', hasta: '' };
   informe=signal<Informe|null>(null);
   ocupado=signal(false);
   error=signal('');
@@ -87,85 +90,135 @@ export class SurtimientoComponent {
     this.paginaCobertura.set(1);this.paginaSustituciones.set(1);
   }
   cambiarFiltros(){this.reiniciarPaginas();}
-  cambiarMes(){
-    if(this.modalidad!=='MES_CALENDARIO') return;
-    const [y,m]=this.mes.split('-').map(Number);
-    this.ventanas=['AZM','AZT','AZE'].map(zona=>({zona,desde:this.mes+'-01',hasta:this.mes+'-'+new Date(Date.UTC(y,m,0)).getUTCDate()}));
+  cambiarMes() {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(this.mes)) return;
+    const [y, m] = this.mes.split('-').map(Number);
+    const ultimoDia = `${this.mes}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`;
+    const desde = `${this.mes}-01`;
+    const hasta = ultimoDia > this.hoyTijuana ? this.hoyTijuana : ultimoDia;
+    this.ventanaSolicitudes = { desde, hasta };
+    this.ventanaSalidas = { desde, hasta };
     this.informe.set(null);
+    this.pendiente.set(false);
   }
-  cambiarModalidad(){
-    if(this.modalidad==='MES_CALENDARIO'){this.cambiarMes();return;}
-    const hasta=new Intl.DateTimeFormat('en-CA',{year:'numeric',month:'2-digit',day:'2-digit',timeZone:'America/Tijuana'}).format(new Date());
-    const inicio=new Date(hasta+'T00:00:00Z');inicio.setUTCDate(inicio.getUTCDate()-29);
-    const desde=inicio.toISOString().slice(0,10);
-    this.inicioMovil=desde;
-    this.ventanas=['AZM','AZT','AZE'].map(zona=>({zona,desde,hasta}));
-    this.informe.set(null);this.pendiente.set(false);
+  aplicarPreset() {
+    if (this.preset === 'MES_OPERATIVO') { this.cambiarMes(); return; }
+    if (this.preset === 'ULTIMOS_30_DIAS') {
+      const hasta = this.hoyTijuana;
+      const inicio = new Date(hasta + 'T00:00:00Z');
+      inicio.setUTCDate(inicio.getUTCDate() - 29);
+      const desde = inicio.toISOString().slice(0, 10);
+      this.ventanaSolicitudes = { desde, hasta };
+      this.ventanaSalidas = { desde, hasta };
+      this.informe.set(null);
+      this.pendiente.set(false);
+      return;
+    }
+    this.pendiente.set(true);
   }
-  editarVentana(){this.pendiente.set(true);}
-  async analizar(){
-    if(this.ocupado()) return;
-    this.ocupado.set(true);this.error.set('');
-    const consulta:Consulta={mes:this.mes,modalidad:this.modalidad,ventanas:this.ventanas.filter(v=>!this.zona||v.zona===this.zona)};
-    try {
-      const r=await this.api.analizar(consulta);this.informe.set(r);
-      this.reiniciarPaginas();this.pendiente.set(false);
-    } catch(e:any){this.error.set(e.error?.error||'No se pudo obtener el análisis. Intente de nuevo.');this.pendiente.set(true);}
-    finally{this.ocupado.set(false);}
+  editarFechaPersonalizada() {
+    this.preset = 'PERSONALIZADO';
+    this.pendiente.set(true);
   }
-  async excel(){
-    const r=this.informe();if(!r||this.pendiente())return;
-    const x=await import('xlsx');const libro=x.utils.book_new();
-    const hoja=(nombre:string,datos:unknown[][])=>x.utils.book_append_sheet(libro,x.utils.aoa_to_sheet(datos),nombre);
-    const nombreModalidad=r.modalidad==='ULTIMOS_30_DIAS'?'Ventana móvil (30 días o más)':'Mes calendario';
-    const periodoMensual=r.modalidad==='MES_CALENDARIO'?this.mes:'No aplica';
-    const ventanasTexto=r.ventanas.map(v=>v.zona+': '+v.desde+' a '+v.hasta).join('; ');
-    hoja('Corte',[['Modalidad','Periodo mensual','Solicitudes desde','Solicitudes hasta','Corte','Zona','ID almacén','SAS desde','SAS hasta'],
-      ...r.ventanas.map(v=>[nombreModalidad,periodoMensual,r.solicitudesDesde,r.solicitudesHasta,r.corte,v.zona,v.almacenId,v.desde,v.hasta])]);
-    const formatoPorcentaje=(valor:number)=>{
-      const centesimas=Math.round(valor*10000);
-      if(centesimas%100===0) return '0%';
-      return centesimas%10===0?'0.0%':'0.00%';
+  editarVentana() { this.pendiente.set(true); }
+  async analizar() {
+    if (this.ocupado()) return;
+    this.error.set('');
+    const a = this.ventanaSolicitudes;
+    const b = this.ventanaSalidas;
+    if (!a.desde || !a.hasta || !b.desde || !b.hasta) {
+      this.error.set('Capture fechas válidas en Ventana A (Solicitudes) y Ventana B (Salidas SAS).');
+      return;
+    }
+    if (a.desde > a.hasta || b.desde > b.hasta) {
+      this.error.set('La fecha inicial no puede ser posterior a la fecha final.');
+      return;
+    }
+    if (a.hasta > this.hoyTijuana || b.hasta > this.hoyTijuana) {
+      this.error.set(`No se permiten fechas posteriores a hoy (${this.hoyTijuana}).`);
+      return;
+    }
+    this.ocupado.set(true);
+    const consulta: Consulta = {
+      ventanaSolicitudes: { desde: a.desde, hasta: a.hasta },
+      ventanaSalidas: { desde: b.desde, hasta: b.hasta },
+      zonas: this.zona ? [this.zona] : [...this.todasZonas],
     };
-    const porcentaje=(v:number|null)=>v===null?'N/D':v/100;
-    for(const [nombre,filas] of [['Conciliación',this.pedidosFiltrados()],['Sin solicitud',this.sinPedidoFiltradas()]] as const){
-      hoja(nombre,[['CLUES','Unidad','MUNICIPIO','JURISDICCIÓN','CNIS','Descripción','Solicitado acumulado','Surtido registrado SAS','Pendiente','Excedente','Cobertura %','Surtido/solicitado %','Estado','IDs de solicitudes','Trazabilidad de solicitudes','Modalidad','Solicitudes desde','Solicitudes hasta','Corte','Ventanas SAS'],...filas.map(f=>[f.clues,f.nombre,f.municipio,f.jurisdiccion||'N/D',f.clave,f.descripcion,f.solicitado,f.surtido,f.pendiente,f.excedente,porcentaje(f.cobertura),porcentaje(f.relacion),f.estado,f.solicitudIds.join(', '),f.solicitudes.map(s=>s.id+' | '+s.fecha+' | '+(s.periodo||'Sin periodo')+' | '+s.tipo).join('\n'),nombreModalidad,r.solicitudesDesde,r.solicitudesHasta,r.corte,ventanasTexto])]);
-      filas.forEach((_,i)=>[10,11].forEach(c=>{
-        const celda=libro.Sheets[nombre][x.utils.encode_cell({r:i+1,c})];
-        if(celda?.t==='n') celda.z=formatoPorcentaje(celda.v);
+    try {
+      const r = await this.api.analizar(consulta); this.informe.set(r);
+      this.reiniciarPaginas(); this.pendiente.set(false);
+    } catch (e: any) { this.error.set(e.error?.error || 'No se pudo obtener el análisis. Intente de nuevo.'); this.pendiente.set(true); }
+    finally { this.ocupado.set(false); }
+  }
+  async excel() {
+    const r = this.informe(); if (!r || this.pendiente()) return;
+    const x = await import('xlsx'); const libro = x.utils.book_new();
+    const hoja = (nombre: string, datos: unknown[][]) => x.utils.book_append_sheet(libro, x.utils.aoa_to_sheet(datos), nombre);
+    const almacenesTexto = r.zonas.join(', ');
+    const ventanaATexto = `${r.ventanaSolicitudes.desde} a ${r.ventanaSolicitudes.hasta}`;
+    const ventanaBTexto = `${r.ventanaSalidas.desde} a ${r.ventanaSalidas.hasta}`;
+    hoja('Corte', [
+      ['Ventana A: Solicitudes desde', 'Ventana A: Solicitudes hasta', 'Ventana B: Salidas SAS desde', 'Ventana B: Salidas SAS hasta', 'Almacenes incluidos', 'Fecha efectiva de corte', 'Zona', 'ID almacén'],
+      ...r.ventanas.map(v => [r.ventanaSolicitudes.desde, r.ventanaSolicitudes.hasta, r.ventanaSalidas.desde, r.ventanaSalidas.hasta, almacenesTexto, r.corte, v.zona, v.almacenId]),
+    ]);
+    const formatoPorcentaje = (valor: number) => {
+      const centesimas = Math.round(valor * 10000);
+      if (centesimas % 100 === 0) return '0%';
+      return centesimas % 10 === 0 ? '0.0%' : '0.00%';
+    };
+    const porcentaje = (v: number | null) => v === null ? 'N/D' : v / 100;
+    for (const [nombre, filas] of [['Conciliación', this.pedidosFiltrados()], ['Sin solicitud', this.sinPedidoFiltradas()]] as const) {
+      hoja(nombre, [
+        ['CLUES', 'Unidad', 'MUNICIPIO', 'JURISDICCIÓN', 'CNIS', 'Descripción', 'Solicitado acumulado', 'Surtido registrado SAS', 'Pendiente', 'Excedente', 'Cobertura %', 'Surtido/solicitado %', 'Estado', 'IDs de solicitudes', 'Trazabilidad de solicitudes', 'Ventana A: Solicitudes', 'Ventana B: Salidas SAS', 'Almacenes incluidos', 'Corte'],
+        ...filas.map(f => [f.clues, f.nombre, f.municipio, f.jurisdiccion || 'N/D', f.clave, f.descripcion, f.solicitado, f.surtido, f.pendiente, f.excedente, porcentaje(f.cobertura), porcentaje(f.relacion), f.estado, f.solicitudIds.join(', '), f.solicitudes.map(s => s.id + ' | ' + s.fecha + ' | ' + (s.periodo || 'Sin periodo') + ' | ' + s.tipo).join('\n'), ventanaATexto, ventanaBTexto, almacenesTexto, r.corte]),
+      ]);
+      filas.forEach((_, i) => [10, 11].forEach(c => {
+        const celda = libro.Sheets[nombre][x.utils.encode_cell({ r: i + 1, c })];
+        if (celda?.t === 'n') celda.z = formatoPorcentaje(celda.v);
       }));
     }
-    hoja('Incidencias',[['Incidencia'],...r.incidencias.filter(i=>!i.startsWith('Destino por validar · ID ausente')).map(i=>[i])]);
-    const sustituciones=this.sustitucionesFiltradas();
-    hoja('SUSTITUCIONES_POTENCIALES',[[
-      'MUNICIPIO','JURISDICCIÓN','Unidad médica','CLUES','Clave solicitada','Descripción solicitada','Pendiente directo',
-      'Clave sustituta surtida','Descripción SAS','Cantidad sustituta','Factor configurado',
-      'Cantidad equivalente potencial','Potencial aplicable','Relación','Ambigua','Modalidad','Solicitudes desde','Solicitudes hasta','Corte','Ventanas SAS'
-    ],...sustituciones.map(s=>[
-      s.municipio,s.jurisdiccion||'N/D',s.nombre,s.clues,s.claveSolicitada,s.descripcionSolicitada,s.pendienteDirecto,
-      s.claveSustituta,s.descripcionSas,s.cantidadSustituta,s.factor,s.cantidadEquivalente,
-      s.potencialAplicable,s.estado,s.ambigua?'Sí':'No',nombreModalidad,r.solicitudesDesde,r.solicitudesHasta,r.corte,ventanasTexto
+    hoja('Incidencias', [['Incidencia'], ...r.incidencias.filter(i => !i.startsWith('Destino por validar · ID ausente')).map(i => [i])]);
+    const sustituciones = this.sustitucionesFiltradas();
+    hoja('SUSTITUCIONES_POTENCIALES', [[
+      'MUNICIPIO', 'JURISDICCIÓN', 'Unidad médica', 'CLUES', 'Clave solicitada', 'Descripción solicitada', 'Pendiente directo',
+      'Clave sustituta surtida', 'Descripción SAS', 'Cantidad sustituta', 'Factor configurado',
+      'Cantidad equivalente potencial', 'Potencial aplicable', 'Relación', 'Ambigua', 'Ventana A: Solicitudes', 'Ventana B: Salidas SAS', 'Almacenes incluidos', 'Corte',
+    ], ...sustituciones.map(s => [
+      s.municipio, s.jurisdiccion || 'N/D', s.nombre, s.clues, s.claveSolicitada, s.descripcionSolicitada, s.pendienteDirecto,
+      s.claveSustituta, s.descripcionSas, s.cantidadSustituta, s.factor, s.cantidadEquivalente,
+      s.potencialAplicable, s.estado, s.ambigua ? 'Sí' : 'No', ventanaATexto, ventanaBTexto, almacenesTexto, r.corte,
     ])]);
-    libro.Sheets['SUSTITUCIONES_POTENCIALES']['!cols']=[20,20,38,18,20,48,18,22,48,24,18,28,28,42,12].map(wch=>({wch}));
-    const unidades=this.unidades();
-    const encabezado=['MUNICIPIO','JURISDICCIÓN','Unidad médica','CLUES','Claves solicitadas','Evaluables','Cubiertas','Parciales','Sin salida','% claves abastecidas','Cobertura por cantidad registrada','Modalidad','Solicitudes desde','Solicitudes hasta','Corte','Ventanas SAS'];
-    hoja('COBERTURA_POR_UNIDAD',[encabezado,...unidades.map(u=>[u.municipio,u.jurisdiccion,u.nombre,u.clues,u.solicitadas,u.evaluables,u.cubiertas,u.parciales,u.sinSalida,porcentaje(u.porClaves),porcentaje(u.porCantidad),nombreModalidad,r.solicitudesDesde,r.solicitudesHasta,r.corte,ventanasTexto])]);
-    const metodologia='SAS refleja salidas registradas. La recepción requiere confirmación de la unidad. La cobertura por cantidad suma unidades de insumos distintos y tiene alcance operativo.';
-    const destacadas=unidades.filter(u=>u.porClaves!==null).slice(0,5);
-    const contexto:unknown[][]=[['Modalidad',nombreModalidad],['Periodo mensual seleccionado',periodoMensual],['Solicitudes desde',r.solicitudesDesde],['Solicitudes hasta',r.solicitudesHasta],['Fecha de corte',r.corte],['Municipio',this.municipio()||'Todos'],['Unidad',this.unidad()||'Todas'],['CNIS',this.clave()||'Todas'],['Unidades con solicitudes',unidades.length],['Metodología',metodologia],...r.ventanas.map(v=>['Ventana SAS '+v.zona,v.desde,v.hasta]),['Unidades con mayor cobertura (hasta cinco)',destacadas.map(u=>u.nombre+' ('+u.clues+')').join(', ')||'N/D']];
-    hoja('RESUMEN_EJECUTIVO',[...contexto,['CLUES','Unidad médica','MUNICIPIO','JURISDICCIÓN','Claves evaluables','% claves abastecidas','Cobertura por cantidad registrada'],...unidades.map(u=>[u.clues,u.nombre,u.municipio,u.jurisdiccion,u.evaluables,porcentaje(u.porClaves),porcentaje(u.porCantidad)])]);
-    for(const [nombre,inicio,columnas] of [['COBERTURA_POR_UNIDAD',1,[9,10]],['RESUMEN_EJECUTIVO',contexto.length+1,[5,6]]] as const){
-      const sheet=libro.Sheets[nombre];
-      unidades.forEach((_,i)=>columnas.forEach(c=>{
-        const cell=sheet[x.utils.encode_cell({r:inicio+i,c})];
-        if(cell?.t==='n') cell.z=formatoPorcentaje(cell.v);
+    libro.Sheets['SUSTITUCIONES_POTENCIALES']['!cols'] = [20, 20, 38, 18, 20, 48, 18, 22, 48, 24, 18, 28, 28, 42, 12].map(wch => ({ wch }));
+    const unidades = this.unidades();
+    const encabezado = ['MUNICIPIO', 'JURISDICCIÓN', 'Unidad médica', 'CLUES', 'Claves solicitadas', 'Evaluables', 'Cubiertas', 'Parciales', 'Sin salida', '% claves abastecidas', 'Cobertura por cantidad registrada', 'Ventana A: Solicitudes', 'Ventana B: Salidas SAS', 'Almacenes incluidos', 'Corte'];
+    hoja('COBERTURA_POR_UNIDAD', [encabezado, ...unidades.map(u => [u.municipio, u.jurisdiccion, u.nombre, u.clues, u.solicitadas, u.evaluables, u.cubiertas, u.parciales, u.sinSalida, porcentaje(u.porClaves), porcentaje(u.porCantidad), ventanaATexto, ventanaBTexto, almacenesTexto, r.corte])]);
+    const metodologia = 'SAS refleja salidas registradas. La recepción requiere confirmación de la unidad. La cobertura por cantidad suma unidades de insumos distintos y tiene alcance operativo.';
+    const destacadas = unidades.filter(u => u.porClaves !== null).slice(0, 5);
+    const contexto: unknown[][] = [
+      ['Ventana A: Solicitudes', r.ventanaSolicitudes.desde, r.ventanaSolicitudes.hasta],
+      ['Ventana B: Salidas SAS', r.ventanaSalidas.desde, r.ventanaSalidas.hasta],
+      ['Almacenes incluidos', almacenesTexto],
+      ['Fecha efectiva de corte', r.corte],
+      ['Municipio', this.municipio() || 'Todos'],
+      ['Unidad', this.unidad() || 'Todas'],
+      ['CNIS', this.clave() || 'Todas'],
+      ['Unidades con solicitudes', unidades.length],
+      ['Metodología', metodologia],
+      ['Unidades con mayor cobertura (hasta cinco)', destacadas.map(u => u.nombre + ' (' + u.clues + ')').join(', ') || 'N/D'],
+    ];
+    hoja('RESUMEN_EJECUTIVO', [...contexto, ['CLUES', 'Unidad médica', 'MUNICIPIO', 'JURISDICCIÓN', 'Claves evaluables', '% claves abastecidas', 'Cobertura por cantidad registrada'], ...unidades.map(u => [u.clues, u.nombre, u.municipio, u.jurisdiccion, u.evaluables, porcentaje(u.porClaves), porcentaje(u.porCantidad)])]);
+    for (const [nombre, inicio, columnas] of [['COBERTURA_POR_UNIDAD', 1, [9, 10]], ['RESUMEN_EJECUTIVO', contexto.length + 1, [5, 6]]] as const) {
+      const sheet = libro.Sheets[nombre];
+      unidades.forEach((_, i) => columnas.forEach(c => {
+        const cell = sheet[x.utils.encode_cell({ r: inicio + i, c })];
+        if (cell?.t === 'n') cell.z = formatoPorcentaje(cell.v);
       }));
-      sheet['!cols']=(nombre==='COBERTURA_POR_UNIDAD'?[20,20,38,18,20,14,14,14,14,22,34]:[18,55,20,20,20,23,34]).map(wch=>({wch}));
+      sheet['!cols'] = (nombre === 'COBERTURA_POR_UNIDAD' ? [20, 20, 38, 18, 20, 14, 14, 14, 14, 22, 34] : [18, 55, 20, 20, 20, 23, 34]).map(wch => ({ wch }));
     }
     const fechaGeneracion = new Intl.DateTimeFormat('es-MX', {
       dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Tijuana',
     }).format(new Date());
-    agregarHojasProgramaticas(x, libro, r, this.pedidosFiltrados(), nombreModalidad, fechaGeneracion);
-    x.writeFile(libro,'Surtimiento-Primer-Nivel-'+(r.modalidad==='ULTIMOS_30_DIAS'?'ultimos-30-dias':this.mes)+'.xlsx');
+    agregarHojasProgramaticas(x, libro, r, this.pedidosFiltrados(), fechaGeneracion);
+    x.writeFile(libro, `Surtimiento-Primer-Nivel-A_${r.ventanaSolicitudes.desde}_a_${r.ventanaSolicitudes.hasta}-B_${r.ventanaSalidas.desde}_a_${r.ventanaSalidas.hasta}.xlsx`);
   }
 }
