@@ -433,6 +433,28 @@
       </div>
     </div>
 
+    @if (confirmandoSolicitud()) {
+      <div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-5 backdrop-blur-xs"
+        role="dialog" aria-modal="true" aria-labelledby="titulo-procesando-v2" aria-busy="true">
+        <section class="w-full max-w-md rounded-3xl bg-white p-8 text-center shadow-2xl">
+          <div class="mx-auto grid size-16 place-items-center rounded-full bg-emerald-50">
+            <span class="size-9 rounded-full border-4 border-emerald-200 border-t-emerald-700 animate-spin" aria-hidden="true"></span>
+          </div>
+          <h2 id="titulo-procesando-v2" class="mt-5 text-xl font-bold text-slate-950">
+            {{ enProduccion ? 'Registrando tu solicitud…' : 'Generando copia de prueba…' }}
+          </h2>
+          <p class="mt-2 min-h-10 text-sm text-slate-700" aria-live="polite">{{ mensajeProgresoEnvio() }}</p>
+          <div class="mt-4 h-2 w-full overflow-hidden rounded-full bg-slate-100" aria-hidden="true">
+            <div class="h-full rounded-full bg-emerald-600 transition-all duration-700"
+              [style.width.%]="enProduccion ? (segundosProcesando() < 6 ? 25 : segundosProcesando() < 18 ? 55 : segundosProcesando() < 35 ? 80 : 92) : 65"></div>
+          </div>
+          <p class="mt-3 text-xs text-slate-500">
+            Tiempo transcurrido: {{ segundosProcesando() }} s · Por favor no cierres ni recargues esta ventana.
+          </p>
+        </section>
+      </div>
+    }
+
     @if (modalExitoAbierto()) {
       <div class="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 p-5 sm:items-center"
         role="dialog" aria-modal="true" aria-labelledby="titulo-exito-v2">
