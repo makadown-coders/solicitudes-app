@@ -9,7 +9,11 @@ export class SolicitudesV2OperativoService {
   private readonly baseUrl = `${environment.apiUrl}/abasto/universos`;
 
   registrar(payload: SolicitudV2PayloadRegistro) {
-    return this.http.post<SolicitudV2ResultadoRegistro>(`${environment.apiUrl}/solicitudes/segundo-nivel/registrar`, payload);
+    return this.http.post<SolicitudV2ResultadoRegistro>(
+      `${environment.apiUrl}/solicitudes/segundo-nivel/registrar`,
+      payload,
+      { headers: { 'X-Skip-Loader': 'true' } },
+    );
   }
 
   consultarPeriodoActual() {
