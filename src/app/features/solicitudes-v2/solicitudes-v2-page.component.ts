@@ -107,6 +107,16 @@ export class SolicitudesV2PageComponent implements OnInit {
   readonly errorExcel = signal('');
   readonly enProduccion = environment.production;
   readonly confirmandoSolicitud = signal(false);
+  readonly segundosProcesando = signal(0);
+  private temporizadorProceso: ReturnType<typeof setInterval> | null = null;
+  readonly mensajeProgresoEnvio = computed(() => {
+    if (!this.enProduccion) return 'Generando tu copia de prueba en Excel…';
+    const s = this.segundosProcesando();
+    if (s < 6) return 'Validando claves y registrando tu solicitud en el sistema…';
+    if (s < 18) return 'Generando tu copia en Excel y el análisis operativo para Abasto…';
+    if (s < 35) return 'Enviando la copia institucional al equipo de Abasto…';
+    return 'Casi listo, esperando confirmación final del servidor. Este proceso puede tardar alrededor de un minuto…';
+  });
   readonly mensajeConfirmacion = signal('');
   readonly errorConfirmacion = signal('');
   readonly modalExitoAbierto = signal(false);
@@ -1223,6 +1233,7 @@ export class SolicitudesV2PageComponent implements OnInit {
     if (!window.confirm(confirmacion)) return;
 
     this.confirmandoSolicitud.set(true);
+    this.iniciarTemporizadorProceso();
     this.mensajeConfirmacion.set('');
     this.errorConfirmacion.set('');
     const yaPendiente = this.registroPendiente();
@@ -1265,9 +1276,26 @@ export class SolicitudesV2PageComponent implements OnInit {
       if (this.enProduccion && !yaPendiente && this.esRechazoDeRegistro(error)) this.registroPendiente.set(false);
       this.errorConfirmacion.set(this.mensajeErrorRegistro(error));
     } finally {
+      this.detenerTemporizadorProceso();
       this.confirmandoSolicitud.set(false);
       this.persistirSesion();
     }
+  }
+
+  private iniciarTemporizadorProceso(): void {
+    this.detenerTemporizadorProceso();
+    this.segundosProcesando.set(0);
+    this.temporizadorProceso = setInterval(() => {
+      this.segundosProcesando.update(v => v + 1);
+    }, 1000);
+  }
+
+  private detenerTemporizadorProceso(): void {
+    if (this.temporizadorProceso !== null) {
+      clearInterval(this.temporizadorProceso);
+      this.temporizadorProceso = null;
+    }
+    this.segundosProcesando.set(0);
   }
 
   private descargarCopiaRegistrada(archivo: SolicitudV2ResultadoRegistro['archivoHospital']): void {
