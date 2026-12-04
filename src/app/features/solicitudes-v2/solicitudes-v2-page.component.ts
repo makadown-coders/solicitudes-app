@@ -109,7 +109,14 @@ export class SolicitudesV2PageComponent implements OnInit {
   readonly confirmandoSolicitud = signal(false);
   readonly mensajeConfirmacion = signal('');
   readonly errorConfirmacion = signal('');
+  readonly modalExitoAbierto = signal(false);
+  readonly folioCopiado = signal(false);
+  readonly errorDescargaHospital = signal('');
+  private readonly archivoHospitalConfirmado = signal<SolicitudV2ResultadoRegistro['archivoHospital'] | null>(null);
   private readonly registroConfirmado = signal<SolicitudV2ResultadoRegistro | null>(null);
+  readonly folioConfirmado = computed(() => this.registroConfirmado()?.folio ?? '');
+  readonly puedeReintentarDescargaHospital = computed(() =>
+    Boolean(this.errorDescargaHospital() && this.archivoHospitalConfirmado()?.contenidoBase64));
   readonly estadoEntregaAbasto = computed(() => {
     const estado = this.registroConfirmado()?.entrega?.estado;
     switch (estado) {
@@ -992,7 +999,51 @@ export class SolicitudesV2PageComponent implements OnInit {
     if (this.registroPendiente() || !this.puedeLimpiarCaptura()) return;
     const claves = new Set([...this.miSolicitud().map(row => row.claveNormalizada), ...this.seleccionCatalogo()]);
     if (!window.confirm(`¿Limpiar la captura de ${claves.size} ${claves.size === 1 ? 'clave seleccionada' : 'claves seleccionadas'}? Se perderán las cantidades capturadas.`)) return;
+    this.reiniciarCapturaConservandoUnidad();
+  }
 
+  @HostListener('document:keydown.escape')
+  manejarEscapeModalExito(): void {
+    if (this.modalExitoAbierto() && !this.confirmandoSolicitud()) {
+      this.finalizarCapturaExitosa();
+    }
+  }
+
+  finalizarCapturaExitosa(): void {
+    if (this.confirmandoSolicitud() || !this.modalExitoAbierto()) return;
+    this.modalExitoAbierto.set(false);
+    this.folioCopiado.set(false);
+    this.errorDescargaHospital.set('');
+    this.archivoHospitalConfirmado.set(null);
+    this.reiniciarCapturaConservandoUnidad();
+  }
+
+  async copiarFolioConfirmado(): Promise<void> {
+    const folio = this.folioConfirmado();
+    if (!folio) return;
+    try {
+      await navigator.clipboard?.writeText(folio);
+      this.folioCopiado.set(true);
+    } catch {
+      this.folioCopiado.set(false);
+    }
+  }
+
+  reintentarDescargaHospital(): void {
+    const archivo = this.archivoHospitalConfirmado();
+    if (!archivo) return;
+    this.errorDescargaHospital.set('');
+    this.errorConfirmacion.set('');
+    try {
+      this.descargarCopiaRegistrada(archivo);
+    } catch {
+      const msg = 'No se pudo descargar la copia del hospital. El registro y su folio se conservaron.';
+      this.errorDescargaHospital.set(msg);
+      this.errorConfirmacion.set(msg);
+    }
+  }
+
+  private reiniciarCapturaConservandoUnidad(): void {
     this.miSolicitud.set([]);
     this.seleccionCatalogo.set(new Set());
     this.operacionPreparada.set(null);
@@ -1194,13 +1245,21 @@ export class SolicitudesV2PageComponent implements OnInit {
         return;
       }
       this.registroPendiente.set(false);
+      this.errorDescargaHospital.set('');
+      this.folioCopiado.set(false);
+      this.archivoHospitalConfirmado.set(resultado.archivoHospital ?? null);
       this.restaurarConfirmacion({ estado: 'REGISTRADA', folio: resultado.folio,
         operacionId: resultado.operacionId, reutilizada: resultado.reutilizada,
         ...(resultado.entrega ? { entrega: { estado: resultado.entrega.estado } } : {}) });
+      if (resultado.entrega?.estado === 'ACEPTADA_HTTP') {
+        this.modalExitoAbierto.set(true);
+      }
       try {
         this.descargarCopiaRegistrada(resultado.archivoHospital);
       } catch {
-        this.errorConfirmacion.set('No se pudo descargar la copia del hospital. El registro y su folio se conservaron.');
+        const msg = 'No se pudo descargar la copia del hospital. El registro y su folio se conservaron.';
+        this.errorDescargaHospital.set(msg);
+        this.errorConfirmacion.set(msg);
       }
     } catch (error) {
       if (this.enProduccion && !yaPendiente && this.esRechazoDeRegistro(error)) this.registroPendiente.set(false);

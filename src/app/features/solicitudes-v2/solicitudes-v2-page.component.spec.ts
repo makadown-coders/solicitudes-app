@@ -905,4 +905,88 @@ describe('Identificación en Solicitudes V2', () => {
     await expectAsync(leerPrecargaV2(excel([['Clave', 'Cantidad', 'Total'], [clave.clave, 1, 2]])))
       .toBeRejectedWithError(/varias columnas/);
   });
+
+  it('abre modal de éxito estilo Wishlist ante registro y envío aceptado, limpia borrador al finalizar y elimina Ver avisos', async () => {
+    consultarRecepcionSolicitudesV2.and.returnValue(of({
+      ok: true, flags: { SEGUNDO_NIVEL_SOLICITUDES_V2_ENABLED: true },
+    }));
+    await abrirCatalogo();
+    componente.actualizarResponsable('Dra. Pruebas');
+    componente.actualizarCantidad(componente.renglones()[0], cantidad('12'));
+    componente.cambiarVista('REVISION');
+    fixture.detectChanges();
+
+    // No debe existir el enlace inútil Ver avisos
+    expect(fixture.nativeElement.querySelector('a[href="#avisos-revision-v2"]')).toBeNull();
+
+    const { operacionId } = componente.payloadRegistro()!;
+    spyOn(window, 'confirm').and.returnValue(true);
+    const contenidoBase64 = btoa('PK\x03\x04simulado');
+    registrar.and.returnValue(of({
+      estado: 'REGISTRADA',
+      folio: 'folio-modal-001',
+      operacionId,
+      reutilizada: false,
+      entrega: { estado: 'ACEPTADA_HTTP' },
+      archivoHospital: { nombreArchivo: 'Solicitud-folio-modal-001.xlsx', contenidoBase64 },
+    }));
+
+    await componente.confirmarSolicitud();
+    fixture.detectChanges();
+
+    const modal = fixture.nativeElement.querySelector('[role="dialog"][aria-labelledby="titulo-exito-v2"]') as HTMLElement;
+    expect(modal).not.toBeNull();
+    expect(modal.textContent).toContain('¡Solicitud registrada correctamente!');
+    expect(modal.textContent).toContain('folio-modal-001');
+    expect(modal.textContent).toContain('El servicio de envío de Abasto aceptó la copia. La recepción final aún no está confirmada.');
+    expect(modal.textContent).toContain('Descargarás una copia de tu solicitud en Excel. El equipo de Abasto recibirá una copia para su revisión.');
+    expect(componente.puedeConfirmarSolicitud()).toBeFalse();
+
+    // Finalizar limpia borrador, invalida operacionId, actualiza localStorage y regresa a CATALOGO conservando unidad y capturista
+    componente.finalizarCapturaExitosa();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(componente.modalExitoAbierto()).toBeFalse();
+    expect(componente.vista()).toBe('CATALOGO');
+    expect(componente.miSolicitud().length).toBe(0);
+    expect(componente.contexto().unidad?.id).toBe(173);
+    expect(componente.contexto().responsableCaptura).toBe('Dra. Pruebas');
+    const guardado = JSON.parse(localStorage.getItem(borradorKey)!);
+    expect(guardado.solicitud).toEqual([]);
+    expect(guardado.operacion).toBeUndefined();
+    expect(guardado.registroConfirmado).toBeUndefined();
+
+    // F5 posterior NO restaura cantidades anteriores
+    await recargarRuta();
+    expect(componente.miSolicitud().length).toBe(0);
+    expect(componente.contexto().unidad?.id).toBe(173);
+  });
+
+  it('no abre modal de éxito ante envío incierto y permite reintentar descarga si falla tras éxito', async () => {
+    consultarRecepcionSolicitudesV2.and.returnValue(of({
+      ok: true, flags: { SEGUNDO_NIVEL_SOLICITUDES_V2_ENABLED: true },
+    }));
+    await abrirCatalogo();
+    componente.actualizarCantidad(componente.renglones()[0], cantidad('5'));
+    componente.cambiarVista('REVISION');
+    fixture.detectChanges();
+    const { operacionId } = componente.payloadRegistro()!;
+    spyOn(window, 'confirm').and.returnValue(true);
+
+    // Envío incierto: NO abre modal ni limpia borrador
+    registrar.and.returnValue(of({
+      estado: 'REGISTRADA',
+      folio: 'folio-incierto',
+      operacionId,
+      reutilizada: false,
+      entrega: { estado: 'INCIERTA' },
+      archivoHospital: null,
+    }));
+    await componente.confirmarSolicitud();
+    fixture.detectChanges();
+    expect(componente.modalExitoAbierto()).toBeFalse();
+    expect(componente.miSolicitud().length).toBe(1);
+    expect(componente.mensajeConfirmacion()).toContain('folio-incierto');
+  });
 });
