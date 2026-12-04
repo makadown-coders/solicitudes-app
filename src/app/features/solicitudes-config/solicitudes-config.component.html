@@ -134,6 +134,20 @@
             <span class="switch__thumb" aria-hidden="true"></span>
           </label>
         </div>
+        <div class="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3">
+          <div>
+            <label for="recepcion-solicitudes-legacy" class="font-medium">Solicitudes (versión anterior)</label>
+            <p id="ayuda-solicitudes-legacy" class="text-xs text-gray-600">Al deshabilitarla, /solicitudes muestra el aviso de retiro.</p>
+          </div>
+          <label class="switch" [class.switch--disabled]="togglesDisabled()">
+            <input id="recepcion-solicitudes-legacy" type="checkbox" class="switch__input" role="switch"
+              aria-describedby="ayuda-solicitudes-legacy" [disabled]="togglesDisabled() || saving()"
+              [checked]="flagValue('SEGUNDO_NIVEL_SOLICITUDES_LEGACY_ENABLED')"
+              (change)="onToggle('SEGUNDO_NIVEL_SOLICITUDES_LEGACY_ENABLED', $event)" />
+            <span class="switch__track" aria-hidden="true"></span>
+            <span class="switch__thumb" aria-hidden="true"></span>
+          </label>
+        </div>
       </section>
     }
 

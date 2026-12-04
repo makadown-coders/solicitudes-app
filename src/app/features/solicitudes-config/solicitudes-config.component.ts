@@ -94,6 +94,7 @@ export class SolicitudesConfigComponent implements OnInit {
                     EDIT_CPMS: !!flags['EDIT_CPMS'],
                     PRIMER_NIVEL_WISHLIST_ENABLED: flags['PRIMER_NIVEL_WISHLIST_ENABLED'] !== false,
                     SEGUNDO_NIVEL_SOLICITUDES_V2_ENABLED: flags['SEGUNDO_NIVEL_SOLICITUDES_V2_ENABLED'] === true,
+                    SEGUNDO_NIVEL_SOLICITUDES_LEGACY_ENABLED: flags['SEGUNDO_NIVEL_SOLICITUDES_LEGACY_ENABLED'] !== false,
                 });
             } catch (e) {
                 console.error(e);
@@ -141,11 +142,12 @@ export class SolicitudesConfigComponent implements OnInit {
                           'IMPORT_LIMIT_TO_KIT',
                           'EDIT_CPMS'];
         if (this.scopeForm.value.scope === 'global') {
-            keys.push('PRIMER_NIVEL_WISHLIST_ENABLED', 'SEGUNDO_NIVEL_SOLICITUDES_V2_ENABLED');
+            keys.push('PRIMER_NIVEL_WISHLIST_ENABLED', 'SEGUNDO_NIVEL_SOLICITUDES_V2_ENABLED', 'SEGUNDO_NIVEL_SOLICITUDES_LEGACY_ENABLED');
         }
         return keys.filter(k => {
-            const valorDraft = k === 'PRIMER_NIVEL_WISHLIST_ENABLED' ? draft[k] !== false : !!draft[k];
-            const valorCargado = k === 'PRIMER_NIVEL_WISHLIST_ENABLED' ? loaded[k] !== false : !!loaded[k];
+            const abiertoPorDefecto = k === 'PRIMER_NIVEL_WISHLIST_ENABLED' || k === 'SEGUNDO_NIVEL_SOLICITUDES_LEGACY_ENABLED';
+            const valorDraft = abiertoPorDefecto ? draft[k] !== false : !!draft[k];
+            const valorCargado = abiertoPorDefecto ? loaded[k] !== false : !!loaded[k];
             return valorDraft !== valorCargado;
         });
     });
@@ -161,6 +163,7 @@ export class SolicitudesConfigComponent implements OnInit {
             EDIT_CPMS: !!f['EDIT_CPMS'],
             PRIMER_NIVEL_WISHLIST_ENABLED: f['PRIMER_NIVEL_WISHLIST_ENABLED'] !== false,
             SEGUNDO_NIVEL_SOLICITUDES_V2_ENABLED: f['SEGUNDO_NIVEL_SOLICITUDES_V2_ENABLED'] === true,
+            SEGUNDO_NIVEL_SOLICITUDES_LEGACY_ENABLED: f['SEGUNDO_NIVEL_SOLICITUDES_LEGACY_ENABLED'] !== false,
         });
         this.saveMsg.set(null);
     }
