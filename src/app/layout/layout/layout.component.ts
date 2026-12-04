@@ -1,3 +1,4 @@
+import { FeatureFlagsService } from '../../services/feature-flags.service';
 // src/app/layout/layout/layout.component.ts
 import { CommonModule } from '@angular/common';
 import { ChangeDetectionStrategy, ChangeDetectorRef, Component, inject, OnChanges, OnInit, signal, SimpleChanges } from '@angular/core';
@@ -51,6 +52,8 @@ export class LayoutComponent implements OnInit, OnChanges {
   inventarioService = inject(InventarioService);
   solicitudService = inject(StorageSolicitudService);
   private cpmService = inject(CpmService);
+  private readonly flags = inject(FeatureFlagsService);
+  protected readonly estadoLegacy = signal<'cargando' | 'abierto' | 'cerrado' | 'error'>('cargando');
 
   private cdRef = inject(ChangeDetectorRef);
   private router = inject(Router);
@@ -81,6 +84,26 @@ export class LayoutComponent implements OnInit, OnChanges {
   }
 
   ngOnInit() {
+    if (this.mostrarAvisoSolicitudesV2) void this.consultarEstadoLegacy();
+    else this.iniciarCaptura();
+  }
+
+  protected async consultarEstadoLegacy(): Promise<void> {
+    this.estadoLegacy.set('cargando');
+    try {
+      const flags = await this.flags.getEffective({});
+      if (flags['SEGUNDO_NIVEL_SOLICITUDES_LEGACY_ENABLED'] === false) {
+        this.estadoLegacy.set('cerrado');
+        return;
+      }
+      this.iniciarCaptura();
+      this.estadoLegacy.set('abierto');
+    } catch {
+      this.estadoLegacy.set('error');
+    }
+  }
+
+  private iniciarCaptura(): void {
     this.verificarRuta();
     const tabGuardado = this.storageSolicitudService.getActiveTabFromLocalStorage();
     this.activeTab = tabGuardado === 'solicitud' ? 'solicitud' : 'clues';
