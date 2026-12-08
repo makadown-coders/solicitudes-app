@@ -1384,19 +1384,16 @@ export class SolicitudesV2PageComponent implements OnInit {
   }
 
   async descargarExcel(): Promise<void> {
-    if (this.descargandoExcel()) return;
+    if (!this.contextoValido() || this.descargandoExcel()) return;
+    const contexto = this.contexto();
     const articulos = this.articulosExportables();
-    if (articulos.length === 0) {
-      this.errorExcel.set('Captura al menos una cantidad en una clave identificada para descargar el Excel.');
-      return;
-    }
 
     this.descargandoExcel.set(true);
     this.errorExcel.set('');
     try {
-      const buffer = await this.excel.generarExcelUsuario(this.contexto(), articulos);
+      const buffer = await this.excel.generarExcelUsuario(contexto, articulos);
       if (buffer.byteLength === 0) throw new Error('El libro generado está vacío.');
-      this.excel.descargar(buffer, this.contexto(), 'USUARIO');
+      this.excel.descargar(buffer, contexto, 'USUARIO');
     } catch {
       this.errorExcel.set('No fue posible generar el Excel. Tus cantidades se conservaron; intenta nuevamente.');
     } finally {
