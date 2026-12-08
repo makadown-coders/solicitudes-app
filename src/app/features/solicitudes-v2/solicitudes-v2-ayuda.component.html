@@ -1,0 +1,54 @@
+<button #acceso type="button" aria-haspopup="dialog"
+  class="min-h-10 cursor-pointer rounded-lg border border-rose-200 bg-white px-3 py-2 text-sm font-semibold text-rose-900 hover:bg-rose-50 focus-visible:outline-2"
+  (click)="activa.set(0); dialogo.showModal()">¿Necesitas ayuda?</button>
+
+<dialog #dialogo aria-labelledby="solicitudes-v2-ayuda-titulo" aria-describedby="solicitudes-v2-ayuda-descripcion"
+  class="solicitudes-v2-ayuda m-auto w-[calc(100%-1.5rem)] max-w-2xl overflow-hidden rounded-2xl bg-white text-slate-900 shadow-xl backdrop:bg-slate-950/50"
+  (keydown.escape)="$event.stopPropagation()" (close)="acceso.focus()">
+  <div class="flex max-h-[88vh] min-w-0 flex-col supports-[height:1dvh]:max-h-[88dvh]">
+    <header class="shrink-0 border-b border-rose-100 p-4 sm:p-5">
+      <div class="flex items-start justify-between gap-2">
+        <h2 id="solicitudes-v2-ayuda-titulo" class="text-lg font-bold text-rose-900 sm:text-xl">Ayuda para elaborar tu solicitud</h2>
+        <button type="button" autofocus class="shrink-0 cursor-pointer rounded-lg bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-900 hover:bg-rose-100 focus-visible:outline-2"
+          (click)="dialogo.close()">Cerrar</button>
+      </div>
+      <p id="solicitudes-v2-ayuda-descripcion" class="mt-2 text-sm text-slate-700">Consulta una guía rápida o encuentra respuestas a las dudas más frecuentes.</p>
+      <div #lista role="tablist" aria-label="Secciones de ayuda" class="mt-3 flex flex-wrap gap-2"
+        (keydown)="navegarPestanas($event, lista)">
+        @for (pestana of pestanas; track pestana; let i = $index) {
+          <button type="button" role="tab" [id]="'solicitudes-v2-ayuda-tab-' + i"
+            [attr.aria-controls]="'solicitudes-v2-ayuda-panel-' + i" [attr.aria-selected]="activa() === i"
+            [attr.tabindex]="activa() === i ? 0 : -1"
+            class="min-h-10 cursor-pointer rounded-lg border border-transparent px-3 py-1.5 text-sm font-semibold text-rose-900 hover:bg-rose-100 focus-visible:outline-2 aria-selected:border-rose-200 aria-selected:bg-rose-50 aria-selected:underline"
+            (click)="activa.set(i)">{{ pestana }}</button>
+        }
+      </div>
+    </header>
+    <div class="min-h-0 overflow-y-auto overscroll-contain px-4 py-4 text-sm leading-relaxed sm:px-5">
+      <section id="solicitudes-v2-ayuda-panel-0" role="tabpanel" aria-labelledby="solicitudes-v2-ayuda-tab-0"
+        tabindex="0" [hidden]="activa() !== 0">
+        <ol class="list-decimal space-y-3 pl-5">
+          <li><strong>Identifica tu hospital.</strong> Busca por nombre o CLUES, selecciona tu unidad y pulsa <strong>Continuar</strong>.</li>
+          <li><strong>Busca las claves.</strong> En Catálogo, busca por clave o descripción y filtra por tipo de insumo o estado. Filtrar cambia lo que ves y conserva las claves agregadas.</li>
+          <li><strong>Captura las cantidades.</strong> Marca las claves y pulsa <strong>Agregar seleccionadas</strong>, o escribe la cantidad directamente. Una cantidad vacía queda pendiente. Con cero indicas que no solicitas piezas.</li>
+          <li><strong>Revisa Mi solicitud.</strong> Comprueba las claves y cantidades. Puedes corregir cantidades o pulsar <strong>Quitar</strong>.</li>
+          <li><strong>Revisa y envía.</strong> Pulsa <strong>Revisar solicitud</strong> y corrige los avisos. Debe haber al menos una clave con cantidad positiva. Elige <strong>Enviar para revisión</strong> cuando esté disponible y guarda el folio del registro. El surtimiento se determina por separado.</li>
+        </ol>
+        <h3 class="mt-5 font-bold text-rose-900">Trabajar con Excel</h3>
+        <p class="mt-1">Usa <strong>Descargar Excel reutilizable</strong> para obtener una plantilla vacía o guardar las cantidades capturadas. Llena las claves y cantidades en Excel, abre <strong>Importar precarga</strong> y revisa la vista previa antes de aplicar los cambios.</p>
+        <p class="mt-2 font-semibold">Descargar o importar un Excel no equivale a enviar una solicitud.</p>
+      </section>
+      <section id="solicitudes-v2-ayuda-panel-1" role="tabpanel" aria-labelledby="solicitudes-v2-ayuda-tab-1"
+        tabindex="0" [hidden]="activa() !== 1">
+        <div class="space-y-2">
+          @for (pregunta of preguntas; track pregunta[0]) {
+            <details class="rounded-lg border border-slate-200">
+              <summary class="cursor-pointer rounded-lg px-3 py-2.5 font-semibold text-rose-900 hover:bg-rose-50 focus-visible:outline-2">{{ pregunta[0] }}</summary>
+              <p class="px-3 pb-3 text-slate-700">{{ pregunta[1] }}</p>
+            </details>
+          }
+        </div>
+      </section>
+    </div>
+  </div>
+</dialog>

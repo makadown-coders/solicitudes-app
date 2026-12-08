@@ -8,6 +8,18 @@ import { NecesidadItem } from '../../necesidades-unidad.models';
   standalone: true,
   imports: [FormsModule, LucideAngularModule],
   templateUrl: './solicitud-resumen.component.html',
+  styles: [`
+    .panel-mi-lista {
+      max-height: calc(100vh - 1.5rem);
+      max-height: calc(100dvh - 1.5rem);
+    }
+    @media (min-width: 80rem) {
+      .panel-mi-lista {
+        max-height: calc(100vh - 18rem);
+        max-height: calc(100dvh - 18rem);
+      }
+    }
+  `],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ResumenNecesidadesComponent {

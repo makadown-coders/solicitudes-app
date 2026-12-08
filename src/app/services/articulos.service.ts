@@ -50,9 +50,9 @@ export class ArticulosService {
     );
   }
 
-  buscarArticulosNecesidadesPrimerNivel(termino: string): Observable<{ resultados: ArticuloSolicitud[]; total: number }> {
-    return this.http.get<{ resultados: ArticuloSolicitud[]; total: number }>(
-      `${this.apiUrl}/necesidades-primer-nivel?q=${encodeURIComponent(termino)}`
+  buscarArticulosNecesidadesPrimerNivel(termino: string): Observable<{ resultados: ArticuloSolicitud[] }> {
+    return this.http.get<{ resultados: ArticuloSolicitud[] }>(
+      `${this.apiUrl}/necesidades-primer-nivel`, { params: { q: termino, incluirTotal: 'false' } }
     );
   }
 

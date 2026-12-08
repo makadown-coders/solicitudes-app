@@ -3,7 +3,7 @@ import { environment } from '../../../environments/environment';
 import { CommonModule } from '@angular/common';
 import { Component, ElementRef, HostListener, OnInit, QueryList, ViewChildren, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { catchError, firstValueFrom, forkJoin, from, map, mergeMap, of, toArray } from 'rxjs';
+import { catchError, concatMap, defaultIfEmpty, firstValueFrom, forkJoin, from, map, mergeMap, of, toArray } from 'rxjs';
 import type { Unidadv2 } from '../../models/articulo-solicitud';
 import type { UniversoUnidad } from '../../models/universos-abasto.model';
 import { UnidadesService } from '../../services/unidades.service';
@@ -11,8 +11,9 @@ import { FeatureFlagsService } from '../../services/feature-flags.service';
 import { UniversosAbastoService } from '../../services/universos-abasto.service';
 import { ContenidoRegistroV2, EstadoCatalogoFiltro, SolicitudV2AnalisisOperativo, SolicitudV2ClaveInstitucional, SolicitudV2Contexto, SolicitudV2Renglon, SolicitudV2ResultadoRegistro, VistaSolicitudV2 } from './solicitudes-v2.model';
 import { SolicitudesV2ExcelService } from './solicitudes-v2-excel.service';
-import { SolicitudesV2OperativoService } from './solicitudes-v2-operativo.service';
+import { MAX_CLAVES_VERIFICACION_V2, SolicitudesV2OperativoService } from './solicitudes-v2-operativo.service';
 import { SolicitudesV2PresentacionComponent } from './solicitudes-v2-presentacion.component';
+import { SolicitudesV2AyudaComponent } from './solicitudes-v2-ayuda.component';
 import { FilaVistaPreviaV2, leerPrecargaV2 } from './solicitudes-v2-precarga';
 
 type OperacionPreparadaV2 = Readonly<{ operacionId: string; contenido: string }>;
@@ -42,7 +43,7 @@ type BorradorSolicitudV2 = {
 @Component({
   selector: 'app-solicitudes-v2-page',
   standalone: true,
-  imports: [CommonModule, FormsModule, SolicitudesV2PresentacionComponent],
+  imports: [CommonModule, FormsModule, SolicitudesV2PresentacionComponent, SolicitudesV2AyudaComponent],
   templateUrl: './solicitudes-v2-page.component.html',
   styleUrl: './solicitudes-v2-page.component.css',
 })
@@ -359,9 +360,11 @@ export class SolicitudesV2PageComponent implements OnInit {
       this.verificacionRegistro.set(null);
       if (!contenido || !firma) return;
 
-      const consulta = this.consultarFichasRegistro(contenido).subscribe(resultados =>
-        this.verificacionRegistro.set({ contenido: firma, errores: resultados.flatMap(r => 'error' in r ? [r.error] : []) }),
-      );
+      const consulta = this.verificarRevisionPorLotes(contenido).subscribe(errores => {
+        if (this.vista() === 'REVISION' && this.universoCargado() && this.revisionRegistro().firma === firma) {
+          this.verificacionRegistro.set({ contenido: firma, errores });
+        }
+      });
       onCleanup(() => consulta.unsubscribe());
     });
     effect(() => {
@@ -619,7 +622,7 @@ export class SolicitudesV2PageComponent implements OnInit {
     const unidad = this.contexto().unidad;
     if (!unidad || !this.contextoValido() || this.cargandoUniverso()) return;
     if (this.universoCargado()) {
-      if (this.catalogoDiferido()) await this.abrirCatalogoDiferido(unidad.id);
+      if (this.catalogoDiferido()) await this.abrirCatalogoDiferido(unidad);
       return;
     }
     const borrador = this.leerBorrador();
@@ -646,7 +649,9 @@ export class SolicitudesV2PageComponent implements OnInit {
     this.renglones.set([]);
 
     try {
-      this.renglones.set(await this.consultarCatalogo(unidad.id));
+      const catalogo = await this.consultarCatalogo(unidad);
+      if (this.contexto().unidad !== unidad) return;
+      this.renglones.set(catalogo);
       this.catalogoDiferido.set(false);
       this.miSolicitud.set([]);
       this.seleccionCatalogo.set(new Set());
@@ -654,57 +659,50 @@ export class SolicitudesV2PageComponent implements OnInit {
       this.cambiosSinGuardar.set(false);
       this.limpiarFiltros();
       if (borrador?.unidadId === unidad.id) await this.restaurarBorrador(borrador, unidad.id);
-      this.universoCargado.set(true);
+      if (this.contexto().unidad === unidad) this.universoCargado.set(true);
     } catch (error) {
+      if (this.contexto().unidad !== unidad) return;
       this.renglones.set([]);
-      this.errorUniverso.set(
-        error instanceof Error ? error.message : 'No fue posible cargar el universo completo.',
-      );
+      this.errorUniverso.set(this.mensajeErrorCatalogo(error));
     } finally {
       this.cargandoUniverso.set(false);
     }
   }
 
-  private async consultarCatalogo(unidadId: number): Promise<SolicitudV2Renglon[]> {
-    const primera = await firstValueFrom(this.universosApi.listarClaves(unidadId, {
-      page: 1,
-      pageSize: this.pageSize,
-      activo: true,
-    }));
-    const totalEsperado = primera.pagination.total;
-    const recuperados = [...primera.data];
-
-    for (let page = 2; page <= primera.pagination.totalPages; page++) {
-      const response = await firstValueFrom(this.universosApi.listarClaves(unidadId, {
-        page,
-        pageSize: this.pageSize,
-        activo: true,
-      }));
-      if (response.pagination.total !== totalEsperado) {
-        throw new Error('El universo cambió durante la consulta. Vuelve a intentarlo.');
-      }
-      recuperados.push(...response.data);
+  private async consultarCatalogo(unidad: UniversoUnidad): Promise<SolicitudV2Renglon[]> {
+    const cluesimb = unidad.cluesimb?.trim().toUpperCase();
+    if (!cluesimb) throw new Error('La unidad no tiene una CLUES institucional válida.');
+    const catalogo = await firstValueFrom(this.universosApi.obtenerCatalogoV2(unidad.id, cluesimb));
+    if (catalogo.unidad?.id !== unidad.id || catalogo.unidad.cluesimb !== cluesimb) {
+      throw new Error('El catálogo recibido no corresponde a la unidad identificada.');
     }
-
     const unicos = new Map<string, SolicitudV2Renglon>();
-    for (const row of recuperados) {
+    for (const row of catalogo.data) {
       const claveNormalizada = this.normalizarClave(row.clave);
       if (!claveNormalizada || unicos.has(claveNormalizada)) continue;
       unicos.set(claveNormalizada, { ...row, claveNormalizada, cantidad: null });
     }
-    if (recuperados.length !== totalEsperado || unicos.size !== totalEsperado) {
+    if (catalogo.data.length !== catalogo.totalActivas || unicos.size !== catalogo.totalActivas) {
       throw new Error('No fue posible validar el universo completo. No se mostrará una carga parcial.');
     }
 
     return [...unicos.values()];
   }
 
-  private async abrirCatalogoDiferido(unidadId: number): Promise<void> {
+  private mensajeErrorCatalogo(error: unknown): string {
+    if (error instanceof HttpErrorResponse) {
+      return typeof error.error?.error === 'string'
+        ? error.error.error : 'No fue posible consultar el catálogo hospitalario. Intenta nuevamente.';
+    }
+    return error instanceof Error ? error.message : 'No fue posible consultar el catálogo hospitalario.';
+  }
+
+  private async abrirCatalogoDiferido(unidad: UniversoUnidad): Promise<void> {
     this.cargandoUniverso.set(true);
     this.errorUniverso.set('');
     try {
-      const catalogo = await this.consultarCatalogo(unidadId);
-      if (!this.catalogoDiferido() || this.contexto().unidad?.id !== unidadId) return;
+      const catalogo = await this.consultarCatalogo(unidad);
+      if (!this.catalogoDiferido() || this.contexto().unidad !== unidad) return;
       this.renglones.set(catalogo);
       const claves = new Set(catalogo.map(row => row.claveNormalizada));
       this.seleccionCatalogo.update(seleccion => new Set([...seleccion].filter(clave => claves.has(clave))));
@@ -712,7 +710,7 @@ export class SolicitudesV2PageComponent implements OnInit {
       this.catalogoDiferido.set(false);
       this.vista.set('CATALOGO');
     } catch (error) {
-      this.errorUniverso.set(error instanceof Error ? error.message : 'No fue posible consultar el catálogo.');
+      if (this.contexto().unidad === unidad) this.errorUniverso.set(this.mensajeErrorCatalogo(error));
     } finally {
       this.cargandoUniverso.set(false);
     }
@@ -1207,6 +1205,42 @@ export class SolicitudesV2PageComponent implements OnInit {
     }
   }
 
+  private verificarRevisionPorLotes({ unidadId, cluesimb, articulos }: ContenidoRegistroV2) {
+    const claves = articulos.map(({ clave }) => clave);
+    const lotes: string[][] = [];
+    for (let i = 0; i < claves.length; i += MAX_CLAVES_VERIFICACION_V2) {
+      lotes.push(claves.slice(i, i + MAX_CLAVES_VERIFICACION_V2));
+    }
+    return from(lotes).pipe(
+      concatMap(lote => {
+        const erroresConsulta = () => lote.map(clave =>
+          `No se pudo verificar la clave ${clave}. Vuelve a abrir Revisión para reintentar.`);
+        return this.operativoApi.verificarClaves(unidadId, cluesimb, lote).pipe(
+          map(respuesta => {
+            if (respuesta?.unidadId !== unidadId || respuesta.cluesimb !== cluesimb || !Array.isArray(respuesta.data)) {
+              return erroresConsulta();
+            }
+            const fichas = new Map(respuesta.data.map(ficha => [ficha.claveSolicitada, ficha]));
+            if (fichas.size !== lote.length || respuesta.data.length !== lote.length
+              || lote.some(clave => !fichas.has(clave))) return erroresConsulta();
+            return lote.flatMap(clave => {
+              const ficha = fichas.get(clave);
+              if (ficha?.estado === 'AMBIGUA') return [`La clave ${clave} tiene una ficha institucional ambigua.`];
+              if (ficha?.estado !== 'IDENTIFICADA' || this.normalizarClave(ficha.clave) !== clave) {
+                return [`No se encontró una correspondencia institucional inequívoca para ${clave}.`];
+              }
+              return [];
+            });
+          }),
+          defaultIfEmpty(erroresConsulta()),
+          catchError(() => of(erroresConsulta())),
+        );
+      }),
+      toArray(),
+      map(errores => errores.flat()),
+    );
+  }
+
   private consultarFichasRegistro(contenido: ContenidoRegistroV2) {
     type Resultado = { error: string } | { ficha: SolicitudV2ClaveInstitucional; clave: string; cantidad: number };
     return from(contenido.articulos).pipe(
@@ -1532,6 +1566,7 @@ export class SolicitudesV2PageComponent implements OnInit {
   }
 
   private async restaurarBorrador(borrador: BorradorSolicitudV2, unidadId: number): Promise<void> {
+    const unidad = this.contexto().unidad;
     const catalogo = new Map(this.renglones().map(row => [row.claveNormalizada, row]));
     const filas: SolicitudV2Renglon[] = [];
     for (const item of borrador.solicitud) {
@@ -1551,6 +1586,7 @@ export class SolicitudesV2PageComponent implements OnInit {
         filas.push(externo);
       }
     }
+    if (this.contexto().unidad !== unidad) return;
     this.miSolicitud.set(filas);
     this.seleccionCatalogo.set(new Set(
       borrador.seleccionCatalogo.filter(clave => this.catalogoDiferido() || catalogo.has(clave)),

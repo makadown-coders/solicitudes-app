@@ -1,9 +1,10 @@
 <main class="sandbox-page">
-  <header class="page-header flex items-center justify-between gap-3">
+  <header class="page-header flex flex-wrap items-center justify-between gap-3">
     <div><h1>Solicitudes V2</h1><p>Segundo Nivel</p></div>
     @if (enProduccion && contextoValido() && !recepcionHabilitada() && (!universoCargado() || vista() !== 'REVISION')) {
       <p data-estado-recepcion role="status" class="text-amber-800">Recepción de solicitudes cerrada</p>
     }
+    <app-solicitudes-v2-ayuda />
   </header>
 
   @if (universoCargado()) {

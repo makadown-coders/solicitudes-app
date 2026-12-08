@@ -237,6 +237,7 @@
                   <div>
                     <h3 id="titulo-programas-preventivos" class="text-lg font-bold text-slate-900">Programas preventivos</h3>
                     <p class="mt-1 text-sm text-slate-500">Selecciona un programa para capturar sus insumos sin buscarlos uno por uno.</p>
+                    @if (errorProgramaPreventivo()) { <p class="mt-3 text-sm text-rose-800" role="alert">{{ errorProgramaPreventivo() }}</p> }
                   </div>
                   @if (cargandoProgramasPreventivos()) {
                     <div class="mt-4 h-28 bg-slate-100 rounded-2xl animate-pulse"></div>
@@ -322,9 +323,9 @@
 
   @if (modalDetalleApsAbierto() && wishlistHabilitada()) {
     <div class="z-50 fixed inset-0 flex items-end justify-center p-5 bg-slate-950/50 sm:items-center" role="dialog" aria-modal="true" aria-labelledby="titulo-detalle-aps" (click)="cerrarDetalleAps()">
-      <section class="overflow-hidden w-full max-w-xl max-h-[94dvh] bg-white rounded-t-3xl shadow-2xl sm:rounded-3xl" (click)="$event.stopPropagation()">
+      <section class="panel-captura-dialogo w-full max-w-xl bg-white rounded-t-3xl shadow-2xl sm:rounded-3xl" (click)="$event.stopPropagation()">
         <header class="flex items-start justify-between gap-4 px-5 py-4 border-b border-slate-100">
-          <div>
+          <div class="encabezado-detalle-aps" tabindex="0" role="region" aria-label="Medicamento seleccionado">
             <p class="text-xs font-bold tracking-wide text-emerald-700 uppercase">Agregar medicamento</p>
             <h2 id="titulo-detalle-aps" class="mt-1 text-xl font-bold text-slate-950">{{ detalleAps()?.etiqueta || 'Cargando…' }}</h2>
             @if (detalleAps(); as detalle) { <p class="mt-1 text-sm text-slate-500">{{ detalle.grupo.nombre }}</p> }
@@ -334,7 +335,7 @@
           </button>
         </header>
 
-        <div class="overflow-y-auto p-5 max-h-[65dvh]">
+        <div class="contenido-captura-dialogo p-5" tabindex="0" role="region" aria-label="Presentaciones y cantidad">
           @if (cargandoDetalleAps()) {
             <div class="space-y-3"><div class="h-20 bg-slate-100 rounded-2xl animate-pulse"></div><div class="h-20 bg-slate-100 rounded-2xl animate-pulse"></div></div>
           } @else if (detalleAps(); as detalle) {
@@ -402,11 +403,13 @@
 
   @if (revisionAbierta() && wishlistHabilitada()) {
     <div class="z-50 fixed inset-0 flex items-end justify-center p-5 bg-slate-950/50 sm:items-center" role="dialog" aria-modal="true" aria-labelledby="titulo-revision">
-      <section class="overflow-hidden w-full max-w-2xl max-h-[94vh] bg-white rounded-t-3xl shadow-2xl sm:rounded-3xl">
+      <section class="panel-captura-dialogo w-full max-w-2xl bg-white rounded-t-3xl shadow-2xl sm:rounded-3xl">
         @if (resultadoEnvio(); as resultado) {
-          <div class="overflow-y-auto p-7 max-h-[94vh] text-center sm:p-10">
+          <header class="px-5 py-4 text-center border-b border-slate-100">
             <div class="grid mx-auto place-items-center w-14 h-14 text-2xl font-bold text-white bg-emerald-700 rounded-full">✓</div>
-            <h2 id="titulo-revision" class="mt-5 text-2xl font-bold">{{ envioLocal() ? 'Prueba local completada' : 'Gracias, recibimos tu lista' }}</h2>
+            <h2 id="titulo-revision" class="mt-2 text-2xl font-bold">{{ envioLocal() ? 'Prueba local completada' : 'Gracias, recibimos tu lista' }}</h2>
+          </header>
+          <div class="contenido-captura-dialogo px-5 py-4 text-center sm:px-10" tabindex="0" role="region" aria-label="Resultado y folio">
             <p class="mt-2 text-slate-600">{{ envioLocal() ? 'Se descargó un Excel de prueba. No se enviaron datos ni se registró información en SharePoint o Postgres.' : 'La compartiremos con el equipo encargado para su revisión.' }}</p>
             <div class="mt-6 py-5 text-left border-y border-slate-100">
               <p class="font-semibold text-slate-900">{{ resultado.unidad }}</p>
@@ -448,14 +451,16 @@
               }
               <p class="mt-2 text-xs text-slate-400">Folio: {{ resultado.folio }}</p>
             </div>
-            <button type="button" class="mt-6 w-full h-12 font-bold text-white bg-emerald-700 rounded-xl hover:bg-emerald-800" (click)="finalizarEnvio()">Finalizar</button>
           </div>
+          <footer class="p-5 bg-slate-50 border-t border-slate-100">
+            <button type="button" class="w-full h-12 font-bold text-white bg-emerald-700 rounded-xl hover:bg-emerald-800" (click)="finalizarEnvio()">Finalizar</button>
+          </footer>
         } @else {
           <header class="flex items-start justify-between px-5 py-4 border-b border-slate-100">
             <div><h2 id="titulo-revision" class="text-xl font-bold">Revisar mi lista</h2><p class="mt-1 text-sm text-slate-500">{{ solicitud().length }} {{ solicitud().length === 1 ? 'insumo en mi lista' : 'insumos en mi lista' }}</p></div>
             <button type="button" class="grid place-items-center w-10 h-10 rounded-xl hover:bg-slate-100" aria-label="Cerrar revisión" [disabled]="enviandoLista()" (click)="revisionAbierta.set(false)"><lucide-angular [img]="CloseIcon" class="w-5 h-5"></lucide-angular></button>
           </header>
-          <div class="overflow-y-auto p-5 max-h-[65vh]">
+          <div class="contenido-captura-dialogo p-5" tabindex="0" role="region" aria-label="Insumos en revisión">
             @if (contexto(); as unidad) {
               <div class="mb-5"><p class="font-semibold">{{ unidad.nombre }}</p><p class="mt-1 text-sm text-slate-500">@if (unidad.periodo) { {{ unidad.periodo }} } @if (unidad.periodo && unidad.clues) { · } CLUES {{ unidad.clues }}</p></div>
             }
@@ -466,7 +471,7 @@
             </div>
           </div>
           <footer class="p-5 bg-slate-50 border-t border-slate-100">
-            @if (errorEnvio()) { <p class="mb-3 text-sm font-medium text-center text-rose-700" role="alert">{{ errorEnvio() }}</p> }
+            @if (errorEnvio()) { <p class="error-captura-dialogo mb-3 text-sm font-medium text-center text-rose-700" role="alert" tabindex="0">{{ errorEnvio() }}</p> }
             <button type="button" class="w-full h-12 font-bold text-white bg-emerald-700 rounded-xl hover:bg-emerald-800 disabled:cursor-wait disabled:opacity-60" [disabled]="enviandoLista()" (click)="enviarParaRevision()">{{ enviandoLista() ? 'Enviando…' : 'Enviar para revisión' }}</button>
             <p class="mt-2 text-xs text-center text-slate-500">El equipo encargado recibirá una copia en Excel; no necesitas descargarla.</p>
           </footer>

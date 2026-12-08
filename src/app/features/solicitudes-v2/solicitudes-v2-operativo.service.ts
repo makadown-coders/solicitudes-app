@@ -1,7 +1,9 @@
 import { HttpClient } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
 import { environment } from '../../../environments/environment';
-import { SolicitudV2AnalisisOperativo, SolicitudV2ClaveInstitucional, SolicitudV2Renglon, SolicitudV2PayloadRegistro, SolicitudV2ResultadoRegistro } from './solicitudes-v2.model';
+import { SolicitudV2AnalisisOperativo, SolicitudV2ClaveInstitucional, SolicitudV2Renglon, SolicitudV2PayloadRegistro, SolicitudV2ResultadoRegistro, SolicitudV2VerificacionLote } from './solicitudes-v2.model';
+
+export const MAX_CLAVES_VERIFICACION_V2 = 500;
 
 @Injectable({ providedIn: 'root' })
 export class SolicitudesV2OperativoService {
@@ -27,6 +29,13 @@ export class SolicitudesV2OperativoService {
       params: { unidadId, search: clave, modo: 'clave-exacta-v2' },
       headers: { 'X-Skip-Loader': 'true' },
     });
+  }
+
+  verificarClaves(unidadId: number, cluesimb: string, claves: string[]) {
+    return this.http.post<SolicitudV2VerificacionLote>(
+      `${this.baseUrl}/unidades/${unidadId}/verificacion-v2`, { cluesimb, claves },
+      { headers: { 'X-Skip-Loader': 'true' } },
+    );
   }
 
   obtenerAnalisis(unidadId: number, articulos: SolicitudV2Renglon[]) {

@@ -1,7 +1,7 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
 import { environment } from '../../environments/environment';
-import { ActualizarActivoResponse, CatalogoClavesResponse, IncorporarClaveResponse, UniversoClavesResponse, UniversoUnidad } from '../models/universos-abasto.model';
+import { ActualizarActivoResponse, CatalogoClavesResponse, IncorporarClaveResponse, UniversoCatalogoV2Response, UniversoClavesResponse, UniversoUnidad } from '../models/universos-abasto.model';
 
 @Injectable({ providedIn: 'root' })
 export class UniversosAbastoService {
@@ -10,6 +10,12 @@ export class UniversosAbastoService {
 
   listarUnidades() {
     return this.http.get<{ data: UniversoUnidad[] }>(`${this.baseUrl}/unidades`);
+  }
+
+  obtenerCatalogoV2(unidadId: number, cluesimb: string) {
+    return this.http.get<UniversoCatalogoV2Response>(`${this.baseUrl}/unidades/${unidadId}/catalogo-v2`, {
+      params: { cluesimb },
+    });
   }
 
   listarClaves(

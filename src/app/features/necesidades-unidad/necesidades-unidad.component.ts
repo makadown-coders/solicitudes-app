@@ -4,7 +4,7 @@ import { CommonModule } from '@angular/common';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
 import { ChevronRight, CircleAlert, LucideAngularModule, Search, ShoppingBasket, X } from 'lucide-angular';
-import { Subject, catchError, debounceTime, distinctUntilChanged, firstValueFrom, map, of, switchMap, tap } from 'rxjs';
+import { Subject, catchError, debounceTime, firstValueFrom, map, of, switchMap } from 'rxjs';
 import { ArticulosService } from '../../services/articulos.service';
 import { UnidadesService } from '../../services/unidades.service';
 import {
@@ -35,6 +35,7 @@ import { FeatureFlagsService } from '../../services/feature-flags.service';
 
 type EstadoBusqueda = 'inicial' | 'escribiendo' | 'cargando' | 'resultados' | 'vacio' | 'error';
 type ModoBusqueda = 'aps' | 'programa' | 'clave';
+type ConsultaBusqueda = { termino: string; secuencia: number };
 
 type ContextoNavegacionAps = {
   eje: string;
@@ -70,8 +71,12 @@ export class NecesidadesUnidadComponent {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
-  private readonly busqueda$ = new Subject<string>();
-  private readonly busquedaAps$ = new Subject<string>();
+  private readonly busqueda$ = new Subject<ConsultaBusqueda>();
+  private readonly busquedaAps$ = new Subject<ConsultaBusqueda>();
+  private secuenciaUnidad = 0;
+  private secuenciaPrograma = 0;
+  private secuenciaBusqueda = 0;
+  private secuenciaDetalleAps = 0;
   private feedbackTimer?: ReturnType<typeof setTimeout>;
   private contextoNavegacionAps: ContextoNavegacionAps | null = null;
 
@@ -132,6 +137,12 @@ export class NecesidadesUnidadComponent {
   );
 
   constructor() {
+    this.destroyRef.onDestroy(() => {
+      this.secuenciaUnidad++;
+      this.secuenciaPrograma++;
+      this.secuenciaDetalleAps++;
+      if (this.feedbackTimer) clearTimeout(this.feedbackTimer);
+    });
     this.configurarBusqueda();
     this.configurarBusquedaAps();
     this.cargarEstructuraAps();
@@ -140,6 +151,7 @@ export class NecesidadesUnidadComponent {
 
   cambiarModoBusqueda(modo: ModoBusqueda): void {
     if (this.modoBusqueda() === modo) return;
+    this.invalidarConsultasCaptura();
     this.modoBusqueda.set(modo);
     this.terminoBusqueda.set('');
     this.estadoBusqueda.set('inicial');
@@ -157,6 +169,9 @@ export class NecesidadesUnidadComponent {
   seleccionarProgramaPreventivo(programa: ProgramaPreventivoResumen): void {
     const cluesimb = this.contexto()?.clues;
     if (!cluesimb) return;
+    const secuencia = ++this.secuenciaPrograma;
+    this.resolviendoProgramaPreventivo.set(false);
+    this.programaPreventivoDetalle.set(null);
     this.cargandoProgramaPreventivo.set(true);
     this.errorProgramaPreventivo.set('');
     this.cantidadesProgramaPreventivo.set({});
@@ -165,10 +180,12 @@ export class NecesidadesUnidadComponent {
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: detalle => {
+          if (secuencia !== this.secuenciaPrograma) return;
           this.programaPreventivoDetalle.set(detalle);
           this.cargandoProgramaPreventivo.set(false);
         },
         error: error => {
+          if (secuencia !== this.secuenciaPrograma) return;
           this.errorProgramaPreventivo.set(
             error?.error?.error || 'No pudimos cargar los insumos de este programa.'
           );
@@ -179,6 +196,8 @@ export class NecesidadesUnidadComponent {
 
   volverAProgramasPreventivos(): void {
     if (this.resolviendoProgramaPreventivo()) return;
+    this.secuenciaPrograma++;
+    this.cargandoProgramaPreventivo.set(false);
     this.programaPreventivoDetalle.set(null);
     this.cantidadesProgramaPreventivo.set({});
     this.insumosProgramaExpandidos.set(new Set());
@@ -214,7 +233,9 @@ export class NecesidadesUnidadComponent {
   async agregarProgramaPreventivo(): Promise<void> {
     if (!this.wishlistHabilitada()) return;
     const programa = this.programaPreventivoDetalle();
-    if (!programa || !this.totalInsumosProgramaCapturados() || this.resolviendoProgramaPreventivo()) return;
+    const cluesimb = this.contexto()?.clues;
+    if (!cluesimb || !programa || !this.totalInsumosProgramaCapturados() || this.resolviendoProgramaPreventivo()) return;
+    const secuencia = this.secuenciaPrograma;
 
     const insumos = programa.insumos.map(insumo => ({
       clave: insumo.clave,
@@ -224,34 +245,40 @@ export class NecesidadesUnidadComponent {
     this.errorProgramaPreventivo.set('');
     try {
       const respuesta = await firstValueFrom(this.programasPreventivosService.resolver({
-        cluesimb: this.contexto()?.clues ?? '',
+        cluesimb,
         programa: programa.codigo,
         insumos,
       }));
-      for (const articulo of respuesta.articulos) {
-        const insumo = programa.insumos.find(item => item.clave === articulo.clave);
-        this.agregar({
+      if (secuencia !== this.secuenciaPrograma || this.contexto()?.clues !== cluesimb) return;
+      const insumosPorClave = new Map<string, (typeof programa.insumos)[number]>();
+      for (const insumo of programa.insumos) {
+        if (!insumosPorClave.has(insumo.clave)) insumosPorClave.set(insumo.clave, insumo);
+      }
+      this.agregarInsumos(respuesta.articulos.map(articulo => {
+        const insumo = insumosPorClave.get(articulo.clave);
+        return {
           articulo: {
             clave: articulo.clave,
             descripcion: insumo?.nombre || 'Insumo de programa preventivo',
             descripcionCnis: insumo?.descripcion || '',
             presentacion: insumo?.presentacion || '',
             codigoPrograma: programa.codigo,
-            origen: 'PROGRAMA',
+            origen: 'PROGRAMA' as const,
           },
           cantidad: articulo.cantidad,
-        });
-      }
+        };
+      }));
       this.programaPreventivoDetalle.set(null);
       this.cantidadesProgramaPreventivo.set({});
       this.insumosProgramaExpandidos.set(new Set());
       this.solicitudMovilAbierta.set(true);
     } catch (error: any) {
+      if (secuencia !== this.secuenciaPrograma) return;
       this.errorProgramaPreventivo.set(
         error?.error?.error || 'No pudimos agregar los insumos del programa. Intenta nuevamente.'
       );
     } finally {
-      this.resolviendoProgramaPreventivo.set(false);
+      if (secuencia === this.secuenciaPrograma) this.resolviendoProgramaPreventivo.set(false);
     }
   }
 
@@ -281,6 +308,8 @@ export class NecesidadesUnidadComponent {
   cambiarUnidad(): void {
     if (!this.wishlistHabilitada()) return;
     if (this.solicitud().length && !window.confirm('Al cambiar de unidad se vaciará la lista actual. ¿Deseas continuar?')) return;
+    this.secuenciaUnidad++;
+    this.invalidarConsultasCaptura();
     this.eliminarSolicitudGuardada();
     this.solicitud.set([]);
     this.contexto.set(null);
@@ -290,11 +319,14 @@ export class NecesidadesUnidadComponent {
   }
 
   buscar(termino: string): void {
+    if (termino.trim() === this.terminoBusqueda().trim()) {
+      this.terminoBusqueda.set(termino);
+      return;
+    }
     this.terminoBusqueda.set(termino);
     this.limiteBusqueda.set(20);
     const limpio = termino.trim();
-    if (this.modoBusqueda() === 'aps') this.busquedaAps$.next(limpio);
-    else this.busqueda$.next(limpio);
+    this.emitirBusqueda(limpio);
     if (limpio.length < 2) {
       this.resultadosBusqueda.set([]);
       this.estadoBusqueda.set(limpio ? 'escribiendo' : 'inicial');
@@ -306,11 +338,17 @@ export class NecesidadesUnidadComponent {
   reintentarBusqueda(): void {
     const termino = this.terminoBusqueda().trim();
     if (termino.length < 2) return;
-    if (this.modoBusqueda() === 'aps') this.busquedaAps$.next(termino);
-    else this.busqueda$.next(termino);
+    this.emitirBusqueda(termino);
+  }
+
+  private emitirBusqueda(termino: string): void {
+    const consulta = { termino, secuencia: ++this.secuenciaBusqueda };
+    if (this.modoBusqueda() === 'aps') this.busquedaAps$.next(consulta);
+    else this.busqueda$.next(consulta);
   }
 
   seleccionarEjeAps(codigo: string): void {
+    this.secuenciaBusqueda++;
     this.ejeApsSeleccionado.set(this.ejeApsSeleccionado() === codigo ? '' : codigo);
     this.grupoApsSeleccionado.set(null);
     this.resultadosAps.set([]);
@@ -319,6 +357,7 @@ export class NecesidadesUnidadComponent {
   }
 
   seleccionarGrupoAps(numero: number): void {
+    const secuencia = ++this.secuenciaBusqueda;
     this.grupoApsSeleccionado.set(numero);
     this.terminoBusqueda.set('');
     this.estadoBusqueda.set('cargando');
@@ -326,15 +365,19 @@ export class NecesidadesUnidadComponent {
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: respuesta => {
+          if (secuencia !== this.secuenciaBusqueda) return;
           this.resultadosAps.set(respuesta.items);
           this.totalResultadosAps.set(respuesta.total);
           this.estadoBusqueda.set(respuesta.items.length ? 'resultados' : 'vacio');
         },
-        error: () => this.estadoBusqueda.set('error'),
+        error: () => {
+          if (secuencia === this.secuenciaBusqueda) this.estadoBusqueda.set('error');
+        },
       });
   }
 
   volverACategoriasAps(): void {
+    this.secuenciaBusqueda++;
     this.grupoApsSeleccionado.set(null);
     this.resultadosAps.set([]);
     this.totalResultadosAps.set(0);
@@ -343,6 +386,8 @@ export class NecesidadesUnidadComponent {
   }
 
   abrirMedicamentoAps(medicamento: ApsMedicamentoResumen): void {
+    const secuencia = ++this.secuenciaDetalleAps;
+    this.resolviendoAps.set(false);
     const grupo = this.grupoApsSeleccionado();
     this.contextoNavegacionAps = grupo === null
       ? null
@@ -362,11 +407,13 @@ export class NecesidadesUnidadComponent {
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: detalle => {
+          if (secuencia !== this.secuenciaDetalleAps) return;
           this.detalleAps.set(detalle);
           if (detalle.variantes.length === 1) this.claveVarianteAps.set(detalle.variantes[0].clave);
           this.cargandoDetalleAps.set(false);
         },
         error: () => {
+          if (secuencia !== this.secuenciaDetalleAps) return;
           this.errorDetalleAps.set('No pudimos cargar las presentaciones de este medicamento.');
           this.cargandoDetalleAps.set(false);
         },
@@ -375,6 +422,7 @@ export class NecesidadesUnidadComponent {
 
   cerrarDetalleAps(): void {
     if (this.resolviendoAps()) return;
+    this.secuenciaDetalleAps++;
     this.modalDetalleApsAbierto.set(false);
     this.detalleAps.set(null);
     this.errorDetalleAps.set('');
@@ -394,6 +442,7 @@ export class NecesidadesUnidadComponent {
       return;
     }
 
+    const secuencia = this.secuenciaDetalleAps;
     this.resolviendoAps.set(true);
     this.errorDetalleAps.set('');
     try {
@@ -404,6 +453,7 @@ export class NecesidadesUnidadComponent {
           ...(this.claveVarianteAps() ? { claveSeleccionada: this.claveVarianteAps() } : {}),
         }],
       }));
+      if (secuencia !== this.secuenciaDetalleAps) return;
       const resuelto = respuesta.resueltos[0];
       if (!respuesta.listoParaEnviar || !resuelto) {
         this.errorDetalleAps.set('Selecciona una presentación para continuar.');
@@ -424,9 +474,11 @@ export class NecesidadesUnidadComponent {
       this.detalleAps.set(null);
       this.restaurarGrupoAps();
     } catch (error: any) {
-      this.errorDetalleAps.set(error?.error?.error || 'No pudimos agregar este medicamento. Intenta nuevamente.');
+      if (secuencia === this.secuenciaDetalleAps) {
+        this.errorDetalleAps.set(error?.error?.error || 'No pudimos agregar este medicamento. Intenta nuevamente.');
+      }
     } finally {
-      this.resolviendoAps.set(false);
+      if (secuencia === this.secuenciaDetalleAps) this.resolviendoAps.set(false);
     }
   }
 
@@ -448,17 +500,37 @@ export class NecesidadesUnidadComponent {
   }
 
   agregar(evento: { articulo: NecesidadArticulo; cantidad: number }): void {
-    if (!this.wishlistHabilitada()) return;
-    const cantidad = this.sanitizarCantidad(evento.cantidad);
+    this.agregarInsumos([evento]);
+  }
+
+  private agregarInsumos(eventos: Array<{ articulo: NecesidadArticulo; cantidad: number }>): void {
+    const ultimo = eventos[eventos.length - 1];
+    if (!this.wishlistHabilitada() || !ultimo) return;
     this.solicitud.update(items => {
-      const existente = items.find(item => item.clave === evento.articulo.clave);
-      if (!existente) return [...items, { ...evento.articulo, cantidad }];
-      return items.map(item => item.clave === evento.articulo.clave
-        ? { ...item, cantidad: Math.min(99999, item.cantidad + cantidad) }
-        : item);
+      const siguiente = [...items];
+      const posiciones = new Map<string, number[]>();
+      items.forEach((item, indice) => {
+        const indices = posiciones.get(item.clave);
+        if (indices) indices.push(indice);
+        else posiciones.set(item.clave, [indice]);
+      });
+      for (const { articulo, cantidad } of eventos) {
+        const piezas = this.sanitizarCantidad(cantidad);
+        const indices = posiciones.get(articulo.clave);
+        if (indices) {
+          for (const indice of indices) {
+            const item = siguiente[indice];
+            siguiente[indice] = { ...item, cantidad: Math.min(99999, item.cantidad + piezas) };
+          }
+        } else {
+          posiciones.set(articulo.clave, [siguiente.length]);
+          siguiente.push({ ...articulo, cantidad: piezas });
+        }
+      }
+      return siguiente;
     });
     this.guardarSolicitud();
-    this.claveAgregada.set(evento.articulo.clave);
+    this.claveAgregada.set(ultimo.articulo.clave);
     if (this.feedbackTimer) clearTimeout(this.feedbackTimer);
     this.feedbackTimer = setTimeout(() => this.claveAgregada.set(''), 1400);
   }
@@ -593,31 +665,29 @@ export class NecesidadesUnidadComponent {
   private configurarBusqueda(): void {
     this.busqueda$.pipe(
       debounceTime(350),
-      distinctUntilChanged(),
-      tap(termino => {
-        if (termino.length >= 2) this.estadoBusqueda.set('cargando');
-      }),
-      switchMap(termino => termino.length < 2
-        ? of(null)
-        : this.articulosService.buscarArticulosNecesidadesPrimerNivel(termino).pipe(
-        map(respuesta => ({
-          termino,
-          resultados: respuesta.resultados.map(item => ({
-            clave: item.clave,
-            descripcion: item.nombre || item.descripcion || 'Descripción no disponible',
-            descripcionCnis: item.descripcionCnis || '',
-            presentacion: item.presentacion || item.unidadMedida || '',
-            origen: 'CLAVE' as const,
+      switchMap(({ termino, secuencia }) => {
+        if (termino.length < 2 || secuencia !== this.secuenciaBusqueda) return of(null);
+        this.estadoBusqueda.set('cargando');
+        return this.articulosService.buscarArticulosNecesidadesPrimerNivel(termino).pipe(
+          map(respuesta => ({
+            secuencia,
+            resultados: respuesta.resultados.map(item => ({
+              clave: item.clave,
+              descripcion: item.nombre || item.descripcion || 'Descripción no disponible',
+              descripcionCnis: item.descripcionCnis || '',
+              presentacion: item.presentacion || item.unidadMedida || '',
+              origen: 'CLAVE' as const,
+            })),
           })),
-        })),
-        catchError(() => {
-          if (this.terminoBusqueda().trim() === termino) this.estadoBusqueda.set('error');
-          return of(null);
-        })
-      )),
+          catchError(() => {
+            if (secuencia === this.secuenciaBusqueda) this.estadoBusqueda.set('error');
+            return of(null);
+          }),
+        );
+      }),
       takeUntilDestroyed(this.destroyRef)
     ).subscribe(respuesta => {
-      if (respuesta === null || this.modoBusqueda() !== 'clave' || this.terminoBusqueda().trim() !== respuesta.termino) return;
+      if (respuesta === null || respuesta.secuencia !== this.secuenciaBusqueda) return;
       this.resultadosBusqueda.set(respuesta.resultados);
       this.estadoBusqueda.set(respuesta.resultados.length ? 'resultados' : 'vacio');
     });
@@ -626,22 +696,20 @@ export class NecesidadesUnidadComponent {
   private configurarBusquedaAps(): void {
     this.busquedaAps$.pipe(
       debounceTime(350),
-      distinctUntilChanged(),
-      tap(termino => {
-        if (termino.length >= 2) this.estadoBusqueda.set('cargando');
-      }),
-      switchMap(termino => termino.length < 2
-        ? of(null)
-        : this.apsService.buscar({ q: termino, pageSize: 100 }).pipe(
-          map(respuesta => ({ termino, respuesta })),
+      switchMap(({ termino, secuencia }) => {
+        if (termino.length < 2 || secuencia !== this.secuenciaBusqueda) return of(null);
+        this.estadoBusqueda.set('cargando');
+        return this.apsService.buscar({ q: termino, pageSize: 100 }).pipe(
+          map(respuesta => ({ secuencia, respuesta })),
           catchError(() => {
-            if (this.terminoBusqueda().trim() === termino) this.estadoBusqueda.set('error');
+            if (secuencia === this.secuenciaBusqueda) this.estadoBusqueda.set('error');
             return of(null);
           })
-        )),
+        );
+      }),
       takeUntilDestroyed(this.destroyRef)
     ).subscribe(resultado => {
-      if (resultado === null || this.modoBusqueda() !== 'aps' || this.terminoBusqueda().trim() !== resultado.termino) return;
+      if (resultado === null || resultado.secuencia !== this.secuenciaBusqueda) return;
       this.ejeApsSeleccionado.set('');
       this.grupoApsSeleccionado.set(null);
       this.resultadosAps.set(resultado.respuesta.items);
@@ -666,14 +734,17 @@ export class NecesidadesUnidadComponent {
   }
 
   private cargarProgramasPreventivos(cluesimb: string): void {
+    const secuencia = this.secuenciaUnidad;
     this.cargandoProgramasPreventivos.set(true);
     this.errorProgramasPreventivos.set('');
     this.programasPreventivosService.listar(cluesimb).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: respuesta => {
+        if (secuencia !== this.secuenciaUnidad) return;
         this.programasPreventivos.set(respuesta.items);
         this.cargandoProgramasPreventivos.set(false);
       },
       error: () => {
+        if (secuencia !== this.secuenciaUnidad) return;
         this.errorProgramasPreventivos.set('No pudimos cargar los programas preventivos.');
         this.cargandoProgramasPreventivos.set(false);
       },
@@ -696,13 +767,40 @@ export class NecesidadesUnidadComponent {
     });
   }
 
+  private invalidarConsultasCaptura(): void {
+    this.secuenciaPrograma++;
+    this.secuenciaBusqueda++;
+    this.secuenciaDetalleAps++;
+    this.cargandoProgramaPreventivo.set(false);
+    this.resolviendoProgramaPreventivo.set(false);
+    this.resolviendoAps.set(false);
+    this.cargandoDetalleAps.set(false);
+    this.modalDetalleApsAbierto.set(false);
+    this.detalleAps.set(null);
+    this.contextoNavegacionAps = null;
+  }
+
   private async resolverUnidad(cluesimb: string | null): Promise<void> {
+    const secuencia = ++this.secuenciaUnidad;
+    this.invalidarConsultasCaptura();
+    this.programaPreventivoDetalle.set(null);
+    this.cantidadesProgramaPreventivo.set({});
+    this.insumosProgramaExpandidos.set(new Set());
+    this.errorProgramaPreventivo.set('');
+    this.programasPreventivos.set([]);
+    this.terminoBusqueda.set('');
+    this.estadoBusqueda.set('inicial');
+    this.resultadosBusqueda.set([]);
+    this.resultadosAps.set([]);
+    this.totalResultadosAps.set(0);
+    this.grupoApsSeleccionado.set(null);
+    this.ejeApsSeleccionado.set('');
     this.errorUnidad.set('');
     if (!cluesimb) {
       this.contexto.set(null);
       this.programasPreventivos.set([]);
       this.cargandoProgramasPreventivos.set(false);
-      await this.cargarDisponibilidadWishlist();
+      await this.cargarDisponibilidadWishlist(secuencia);
       return;
     }
 
@@ -712,7 +810,7 @@ export class NecesidadesUnidadComponent {
       this.programasPreventivos.set([]);
       this.cargandoProgramasPreventivos.set(false);
       this.errorUnidad.set('La CLUES indicada no corresponde a un Centro de Salud de Primer Nivel.');
-      await this.cargarDisponibilidadWishlist();
+      await this.cargarDisponibilidadWishlist(secuencia);
       return;
     }
 
@@ -727,7 +825,8 @@ export class NecesidadesUnidadComponent {
     this.restaurarSolicitud(unidad.cluesimb);
     this.terminoUnidad.set('');
     this.unidadesEncontradas.set([]);
-    await this.cargarDisponibilidadWishlist(unidad.cluesimb);
+    await this.cargarDisponibilidadWishlist(secuencia, unidad.cluesimb);
+    if (secuencia !== this.secuenciaUnidad) return;
     if (this.wishlistHabilitada()) {
       this.cargarProgramasPreventivos(unidad.cluesimb);
     } else {
@@ -736,7 +835,7 @@ export class NecesidadesUnidadComponent {
     }
   }
 
-  private async cargarDisponibilidadWishlist(cluesimb?: string): Promise<void> {
+  private async cargarDisponibilidadWishlist(secuencia: number, cluesimb?: string): Promise<void> {
     this.cargandoDisponibilidad.set(true);
     try {
       if (environment.bypassPrimerNivelWishlistFlag) {
@@ -748,12 +847,14 @@ export class NecesidadesUnidadComponent {
         nivel: 'PRIMER_NIVEL',
       });
       // Compatibilidad: si el flag aún no existe, la captura permanece habilitada.
-      this.wishlistHabilitada.set(flags['PRIMER_NIVEL_WISHLIST_ENABLED'] !== false);
+      if (secuencia === this.secuenciaUnidad) {
+        this.wishlistHabilitada.set(flags['PRIMER_NIVEL_WISHLIST_ENABLED'] !== false);
+      }
     } catch {
       // Un despliegue desfasado del endpoint de flags no debe cerrar la captura existente.
-      this.wishlistHabilitada.set(true);
+      if (secuencia === this.secuenciaUnidad) this.wishlistHabilitada.set(true);
     } finally {
-      this.cargandoDisponibilidad.set(false);
+      if (secuencia === this.secuenciaUnidad) this.cargandoDisponibilidad.set(false);
     }
   }
 

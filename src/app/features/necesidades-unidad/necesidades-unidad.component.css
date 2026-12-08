@@ -2,6 +2,41 @@
   display: block;
 }
 
+.panel-captura-dialogo {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-height: calc(100vh - 2.5rem);
+  max-height: calc(100dvh - 2.5rem);
+  overflow-y: auto;
+}
+
+.panel-captura-dialogo > header,
+.panel-captura-dialogo > footer {
+  flex: 0 0 auto;
+  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
+}
+
+.encabezado-detalle-aps {
+  min-width: 0;
+  max-height: 24vh;
+  overflow-y: auto;
+}
+
+.contenido-captura-dialogo {
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
+}
+
+.error-captura-dialogo {
+  max-height: 20vh;
+  overflow-y: auto;
+}
+
 .descripcion-programa-limitada {
   display: -webkit-box;
   overflow: hidden;
