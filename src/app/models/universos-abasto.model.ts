@@ -28,6 +28,12 @@ export interface UniversoClavesResponse {
   };
 }
 
+export interface UniversoCatalogoV2Response {
+  unidad: UniversoUnidad;
+  totalActivas: number;
+  data: Array<Omit<UniversoClave, 'cpm'> & { cpm: number | null }>;
+}
+
 export interface CatalogoClaveCandidata {
   clave: string;
   descripcion: string | null;

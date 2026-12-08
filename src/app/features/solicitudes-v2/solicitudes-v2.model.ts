@@ -30,6 +30,16 @@ export interface SolicitudV2ClaveInstitucional {
   estado: 'IDENTIFICADA' | 'AMBIGUA' | 'NO_IDENTIFICADA';
 }
 
+export interface SolicitudV2VerificacionLote {
+  unidadId: number;
+  cluesimb: string;
+  data: Array<SolicitudV2ClaveInstitucional & {
+    claveSolicitada: string;
+    universoActivo: boolean;
+    camposFaltantes: Array<'descripcion' | 'presentacion' | 'tipoInsumo'>;
+  }>;
+}
+
 export interface SolicitudV2AnalisisAlternativa {
   clave: string;
   descripcion: string | null;
