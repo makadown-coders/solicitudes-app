@@ -136,7 +136,7 @@
               [attr.aria-expanded]="mostrandoPrecarga()"
               (click)="mostrandoPrecarga() ? cerrarPrecarga() : mostrandoPrecarga.set(true)">Importar precarga</button>
             <button type="button" class="secondary-button" (click)="descargarExcel()"
-              [disabled]="!articulosExportables().length || descargandoExcel()">
+              [disabled]="!contextoValido() || descargandoExcel()">
               {{ descargandoExcel() ? 'Generando Excel…' : 'Descargar Excel reutilizable' }}
             </button>
             <button type="button" class="secondary-button" aria-controls="clave-externa-panel"

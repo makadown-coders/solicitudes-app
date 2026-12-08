@@ -76,7 +76,7 @@ export class SolicitudesV2ExcelService {
 
   private async generarBuffer(contexto: SolicitudV2Contexto, articulos: SolicitudV2Renglon[], analisis: SolicitudV2AnalisisOperativo | null): Promise<ArrayBuffer> {
     const exportables = articulos.filter(item => !item.porRevisar && item.cantidad !== null);
-    if (!exportables.length) throw new Error('No hay claves verificadas con cantidad para preparar.');
+    if (analisis && !exportables.length) throw new Error('No hay claves verificadas con cantidad para preparar.');
     const workbook = new ExcelJS.Workbook();
     const generadoEn = new Date();
     const clues = contexto.unidad?.cluesimb || contexto.unidad?.cluessa || 'No disponible';

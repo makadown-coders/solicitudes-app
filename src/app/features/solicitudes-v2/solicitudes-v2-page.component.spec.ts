@@ -802,6 +802,43 @@ describe('Identificación en Solicitudes V2', () => {
     expect(localStorage.getItem(borradorKey)).toContain('"excepcion":true');
   });
 
+  it('descarga la captura vacía con su unidad y permite importar el mismo libro editado', async () => {
+    await abrirCatalogo();
+    fixture.detectChanges();
+    const borrador = localStorage.getItem(borradorKey);
+    const descargar = spyOn(SolicitudesV2ExcelService.prototype, 'descargar');
+    const accion = spyOn(componente, 'descargarExcel').and.callThrough();
+    const boton = Array.from(fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>)
+      .find(b => b.textContent?.trim() === 'Descargar Excel reutilizable')!;
+    expect(boton.disabled).toBeFalse();
+    boton.click();
+    await accion.calls.mostRecent().returnValue;
+
+    expect(descargar).toHaveBeenCalledTimes(1);
+    const [buffer] = descargar.calls.mostRecent().args;
+    const libro = XLSX.read(buffer, { type: 'array' });
+    expect(libro.SheetNames).toEqual(['Lista de necesidades']);
+    const hoja = libro.Sheets['Lista de necesidades'];
+    expect(hoja['B3'].v).toBe(unidad.nombre);
+    expect(hoja['B4'].v).toBe(unidad.cluesimb);
+    expect(XLSX.utils.decode_range(hoja['!ref']!).e.r).toBe(9);
+    expect(['A10', 'B10', 'C10', 'D10', 'E10'].map(celda => hoja[celda].v)).toEqual([
+      'Clave CNIS', 'Descripción', 'Presentación', 'Cantidad', 'Condición en el universo',
+    ]);
+    expect(componente.errorExcel()).toBe('');
+    expect(componente.miSolicitud()).toEqual([]);
+    expect(localStorage.getItem(borradorKey)).toBe(borrador);
+    expect(registrar).not.toHaveBeenCalled();
+
+    XLSX.utils.sheet_add_aoa(hoja, [[clave.clave, '', '', 8]], { origin: 'A11' });
+    const archivo = new File([XLSX.write(libro, { bookType: 'xlsx', type: 'array' })], 'plantilla-editada.xlsx');
+    await previsualizar(archivo);
+    expect(componente.resumenPrecarga().dentro).toBe(1);
+    componente.aplicarPrecarga();
+    expect(componente.miSolicitud().map(fila => [fila.clave, fila.cantidad])).toEqual([[clave.clave, 8]]);
+    expect(registrar).not.toHaveBeenCalled();
+  });
+
   it('reimporta el Excel real de V2 con CLUES, excepciones y cantidades intactas', async () => {
     await abrirCatalogo();
     componente.actualizarCantidad(componente.renglones()[0], cantidad('10'));
