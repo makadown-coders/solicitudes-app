@@ -3,7 +3,6 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import * as XLSX from 'xlsx';
-import * as ExcelJS from 'exceljs';
 import { ConcentradoSegundoNivelV2Response } from '../../../models/ConcentradoSegundoNivelV2Models';
 import { ConcentradoSegundoNivelV2Service } from '../../../services/concentrado-segundo-nivel-v2.service';
 
@@ -223,67 +222,11 @@ export class ConcentradoSegundoNivelComponent implements OnInit {
     this.exportingMatriz.set(true);
     this.error.set('');
     try {
-      const out = await this.service.matrizDistribucion(desde, hasta);
-      const wb = new ExcelJS.Workbook();
-      wb.creator = 'Concentrado de Segundo Nivel';
-      wb.created = new Date(out.generadoEn);
-      wb.title = `Matriz de Distribución Hospitalaria - Solicitudes V2 ${out.window.desde} al ${out.window.hasta}`;
-
-      const generadoFmt = new Intl.DateTimeFormat('es-MX', {
-        timeZone: 'America/Tijuana', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
-      }).format(new Date(out.generadoEn));
-
-      const sheet = wb.addWorksheet('Matriz_Hospitalaria');
-      sheet.addRow(['Matriz de Distribución Hospitalaria — Solicitudes V2 (Estimativa)']);
-      sheet.addRow(['Intervalo de solicitudes analizado', `${out.window.desde} al ${out.window.hasta} (${out.window.dias} días, ${out.window.zonaHoraria})`]);
-      sheet.addRow(['Fecha de generación', generadoFmt]);
-      sheet.addRow(['Fecha de carga de existencias', out.snapshotExistencias ?? 'Sin fecha de corte disponible']);
-      sheet.addRow(['Advertencia', 'Las existencias corresponden al último corte disponible en AZM/AZT/AZE, no al periodo histórico. La distribución potencial es estimativa y no acredita surtimiento. No incluye CPM, rutas APS, salidas SAS ni citas.']);
-      sheet.addRow([]);
-
-      const headerRow = sheet.addRow([
-        'Jurisdicción', 'Municipio', 'Hospital', 'CLUES', 'Clave CNIS', 'Descripción', 'Presentación',
-        'Tipo de insumo', 'Cantidad solicitada', 'Almacén de referencia', 'Existencia disponible',
-        'Distribución potencial', 'Faltante estimado', 'Cobertura potencial', 'Observaciones',
-      ]);
-      headerRow.font = { bold: true };
-      headerRow.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
-
-      for (const f of out.filas) {
-        const row = sheet.addRow([
-          f.jurisdiccion,
-          f.municipio,
-          f.unidad,
-          f.cluesimb,
-          f.clave,
-          f.descripcion ?? '',
-          f.presentacion ?? '',
-          f.tipoInsumo,
-          f.piezas,
-          f.almacenReferencia ?? 'Pendiente de clasificación',
-          f.existenciaDisponible === null ? 'Sin datos' : f.existenciaDisponible,
-          f.distribucionPotencial === null ? 'N/D' : f.distribucionPotencial,
-          f.faltanteEstimado === null ? 'N/D' : f.faltanteEstimado,
-          f.coberturaPotencial === null ? 'N/D' : f.coberturaPotencial / 100,
-          f.observaciones,
-        ]);
-        const covCell = row.getCell(14);
-        if (typeof covCell.value === 'number') covCell.numFmt = '0.00%';
-      }
-
-      sheet.autoFilter = {
-        from: { row: 7, column: 1 },
-        to: { row: Math.max(7, 7 + out.filas.length), column: 15 },
-      };
-      const widths = [16, 18, 34, 16, 20, 48, 28, 22, 18, 20, 20, 20, 18, 18, 60];
-      widths.forEach((w, i) => { sheet.getColumn(i + 1).width = w; });
-
-      const buffer = await wb.xlsx.writeBuffer();
-      const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      const blob = await this.service.descargarMatrizDistribucion(desde, hasta);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `matriz_distribucion_segundo_nivel_${out.window.desde}_a_${out.window.hasta}.xlsx`;
+      a.download = `matriz_distribucion_hospitalaria_${desde}_a_${hasta}.xlsx`;
       a.click();
       URL.revokeObjectURL(url);
     } catch (e: any) {

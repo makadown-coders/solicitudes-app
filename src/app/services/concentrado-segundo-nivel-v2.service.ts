@@ -5,7 +5,6 @@ import { environment } from '../../environments/environment';
 import {
   ConcentradoSegundoNivelV2Filtros,
   ConcentradoSegundoNivelV2Response,
-  MatrizDistribucionSegundoNivelResponse,
 } from '../models/ConcentradoSegundoNivelV2Models';
 
 @Injectable({ providedIn: 'root' })
@@ -26,10 +25,10 @@ export class ConcentradoSegundoNivelV2Service {
     ));
   }
 
-  matrizDistribucion(desde: string, hasta: string): Promise<MatrizDistribucionSegundoNivelResponse> {
-    return firstValueFrom(this.http.get<MatrizDistribucionSegundoNivelResponse>(
+  descargarMatrizDistribucion(desde: string, hasta: string): Promise<Blob> {
+    return firstValueFrom(this.http.get(
       `${environment.apiUrl}/solicitudes/segundo-nivel/concentrado/matriz-distribucion`,
-      { params: new HttpParams().set('desde', desde).set('hasta', hasta) }
+      { params: new HttpParams().set('desde', desde).set('hasta', hasta).set('formato', 'xlsx'), responseType: 'blob' }
     ));
   }
 
