@@ -110,6 +110,9 @@
           <div class="p-3 mb-2 text-sm font-semibold">Espere un momento. Cargando información…</div>
         </div>
       }
+      @if (errorExistencias(); as mensaje) {
+        <p role="alert" class="order-2 my-2 w-full text-sm text-red-700 xl:col-span-12">{{ mensaje }}</p>
+      }
 
       <!-- Cards órdenes halladas -->
       @if (claveFiltrada && this.citasHalladasPorClave.length > 0) {
