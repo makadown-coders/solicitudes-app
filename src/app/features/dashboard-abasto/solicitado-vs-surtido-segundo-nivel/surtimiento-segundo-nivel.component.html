@@ -78,14 +78,7 @@
         <p class="rounded-xl bg-sky-50 p-3 text-sm text-sky-900" role="status">Hay cambios por aplicar. Pulse «Analizar surtimiento» para actualizar los resultados.</p>
       }
 
-      <section class="grid grid-cols-2 gap-3 lg:grid-cols-6" aria-label="Resumen ejecutivo">
-        <article class="rounded-2xl border border-slate-200 bg-white p-3"><span class="block text-xs text-slate-500">Solicitado V2</span><strong class="text-xl font-bold">{{ resumen().solicitado | number }}</strong></article>
-        <article class="rounded-2xl border border-slate-200 bg-white p-3"><span class="block text-xs text-slate-500">Surtido SAS</span><strong class="text-xl font-bold text-sky-800">{{ resumen().surtidoSas | number }}</strong></article>
-        <article class="rounded-2xl border border-slate-200 bg-white p-3"><span class="block text-xs text-slate-500">Recibido Citas</span><strong class="text-xl font-bold text-indigo-800">{{ resumen().recibidoCita | number }}</strong></article>
-        <article class="rounded-2xl border border-slate-200 bg-white p-3"><span class="block text-xs text-slate-500">Total estimado</span><strong class="text-xl font-bold text-emerald-800">{{ resumen().surtidoTotal | number }}</strong></article>
-        <article class="rounded-2xl border border-slate-200 bg-white p-3"><span class="block text-xs text-slate-500">Pendiente</span><strong class="text-xl font-bold text-amber-800">{{ resumen().pendiente | number }}</strong></article>
-        <article class="rounded-2xl border border-slate-200 bg-white p-3"><span class="block text-xs text-slate-500">Cobertura estimada</span><strong class="text-xl font-bold">{{ resumen().cobertura === null ? 'N/D' : (resumen().cobertura | number:'1.0-2') + '%' }}</strong></article>
-      </section>
+      <app-resumen-claves [datos]="resumen()" sinRegistro="Sin abastecimiento registrado (evaluables)" />
 
       <div class="grid gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-3 sm:grid-cols-2 lg:grid-cols-6">
         <label class="grid gap-1 text-xs font-semibold text-slate-700">Vista
@@ -102,11 +95,16 @@
       </div>
 
       <section class="space-y-2">
-        <h3 class="text-lg font-bold text-slate-950">Cobertura por hospital ({{ hospitales().length }})</h3>
+        <h3 class="text-lg font-bold text-slate-950">Cobertura por hospital</h3>
+        <p class="text-sm text-slate-600">Las claves abastecidas son las que alcanzaron el total solicitado. N/D indica que el hospital no tiene claves evaluables.</p>
+        <app-cobertura-claves [unidades]="hospitales()" [mostrarEstados]="true" />
+      </section>
+      <section class="space-y-2">
+        <h3 class="text-lg font-bold text-slate-950">Detalle de cobertura por hospital ({{ hospitales().length }})</h3>
         <div class="overflow-x-auto rounded-xl border border-slate-200">
-          <table class="min-w-full text-left text-xs">
+          <table class="min-w-full text-left text-xs tabular-nums">
             <thead class="bg-slate-50 text-slate-700">
-              <tr><th class="p-2.5">Jurisdicción / Municipio</th><th class="p-2.5">Hospital / CLUES</th><th class="p-2.5 text-right">Claves</th><th class="p-2.5 text-right">Cubiertas</th><th class="p-2.5 text-right">Parciales</th><th class="p-2.5 text-right">% Claves</th><th class="p-2.5 text-right">Cobertura cantidad</th></tr>
+              <tr><th class="p-2.5">Jurisdicción / Municipio</th><th class="p-2.5">Hospital / CLUES</th><th class="p-2.5 text-right">Evaluables</th><th class="p-2.5 text-right">Cubiertas</th><th class="p-2.5 text-right">Parciales</th><th class="p-2.5 text-right">% Claves</th></tr>
             </thead>
             <tbody class="divide-y divide-slate-200 bg-white">
               @for (h of paginar(hospitales(), paginaHospitales()); track h.clues) {
@@ -117,9 +115,8 @@
                   <td class="p-2.5 text-right">{{ h.cubiertas }}</td>
                   <td class="p-2.5 text-right">{{ h.parciales }}</td>
                   <td class="p-2.5 text-right font-semibold">{{ h.porClaves === null ? 'N/D' : (h.porClaves | number:'1.0-2') + '%' }}</td>
-                  <td class="p-2.5 text-right font-semibold">{{ h.porCantidad === null ? 'N/D' : (h.porCantidad | number:'1.0-2') + '%' }}</td>
                 </tr>
-              } @empty { <tr><td colspan="7" class="p-4 text-center text-slate-500">Sin hospitales para los filtros actuales.</td></tr> }
+              } @empty { <tr><td colspan="6" class="p-4 text-center text-slate-500">Sin hospitales para los filtros actuales.</td></tr> }
             </tbody>
           </table>
         </div>
@@ -133,9 +130,9 @@
       <section class="space-y-2">
         <h3 class="text-lg font-bold text-slate-950">{{ vista() ? 'Abastecimiento sin solicitud V2' : 'Detalle de conciliación por clave' }} ({{ filtradas().length }})</h3>
         <div class="overflow-x-auto rounded-xl border border-slate-200">
-          <table class="min-w-full text-left text-xs">
+          <table class="min-w-full text-left text-xs tabular-nums">
             <thead class="bg-slate-50 text-slate-700">
-              <tr><th class="p-2.5">Hospital / CLUES</th><th class="p-2.5">Clave / Descripción</th><th class="p-2.5 text-right">Solicitado</th><th class="p-2.5 text-right">SAS</th><th class="p-2.5 text-right">Citas</th><th class="p-2.5 text-right">Total est.</th><th class="p-2.5 text-right">Pendiente</th><th class="p-2.5 text-right">Excedente</th><th class="p-2.5 text-right">Cobertura</th><th class="p-2.5">Estado</th></tr>
+              <tr><th class="p-2.5">Hospital / CLUES</th><th class="p-2.5">Clave / Descripción</th><th class="p-2.5 text-right">Solicitado</th><th class="p-2.5 text-right">SAS</th><th class="p-2.5 text-right">Citas</th><th class="p-2.5 text-right">Total est.</th><th class="p-2.5 text-right">Pendiente</th><th class="p-2.5 text-right">Excedente</th><th class="p-2.5">Estado</th></tr>
             </thead>
             <tbody class="divide-y divide-slate-200 bg-white">
               @for (f of paginar(filtradas(), paginaDetalle()); track f.clues + '|' + f.clave) {
@@ -148,10 +145,9 @@
                   <td class="p-2.5 text-right font-bold">{{ f.surtidoTotal | number }}</td>
                   <td class="p-2.5 text-right">{{ f.pendiente ?? '-' }}</td>
                   <td class="p-2.5 text-right">{{ f.excedente ?? '-' }}</td>
-                  <td class="p-2.5 text-right font-semibold">{{ f.cobertura === null ? 'N/D' : (f.cobertura | number:'1.0-2') + '%' }}</td>
                   <td class="p-2.5">{{ f.estado }}</td>
                 </tr>
-              } @empty { <tr><td colspan="10" class="p-4 text-center text-slate-500">Sin registros para los filtros seleccionados.</td></tr> }
+              } @empty { <tr><td colspan="9" class="p-4 text-center text-slate-500">Sin registros para los filtros seleccionados.</td></tr> }
             </tbody>
           </table>
         </div>
@@ -165,7 +161,7 @@
       <section class="space-y-2">
         <h3 class="text-lg font-bold text-slate-950">Sustituciones potenciales informativas ({{ sustitucionesFiltradas().length }})</h3>
         <div class="overflow-x-auto rounded-xl border border-slate-200">
-          <table class="min-w-full text-left text-xs">
+          <table class="min-w-full text-left text-xs tabular-nums">
             <thead class="bg-slate-50 text-slate-700">
               <tr><th class="p-2.5">Hospital / CLUES</th><th class="p-2.5">Clave solicitada</th><th class="p-2.5 text-right">Pendiente</th><th class="p-2.5">Sustituta</th><th class="p-2.5">Fuente</th><th class="p-2.5 text-right">Cantidad</th><th class="p-2.5 text-right">Factor</th><th class="p-2.5 text-right">Potencial</th><th class="p-2.5">Relación</th></tr>
             </thead>

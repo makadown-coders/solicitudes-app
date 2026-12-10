@@ -7,20 +7,23 @@ import {
     computed,
     effect,
     ElementRef,
-    EnvironmentInjector,
+    DestroyRef,
+    Injector,
     inject,
     OnDestroy,
-    runInInjectionContext,
     signal,
     ViewChild
 } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { InventarioVistaRow } from '../../../models/inventario-vista.model';
 import { ArticulosService } from '../../../services/articulos.service';
 import { InventarioService } from '../../../services/inventario.service';
+import { CitasService } from '../../../services/citas.service';
+import { OrdenesClaveModalComponent, OrdenesModalEstado, OrdenSuministroClaveRow } from './ordenes-clave-modal.component';
 import { Inventario } from '../../../models/Inventario';
-import { combineLatest } from 'rxjs';
+import { combineLatest, finalize, from, Subscription } from 'rxjs';
 import { UnidadesService } from '../../../services/unidades.service';
 import { TrazabilidadService } from '../../../services/trazabilidad.service';
 import { aplicarFactorConversion, FactorUnidad } from '../../../models/factor-unidad';
@@ -48,13 +51,14 @@ function normalizeCategoria(cat?: string | null): string {
 @Component({
     selector: 'app-inventario-tab',
     standalone: true,
-    imports: [CommonModule, FormsModule],
+    imports: [CommonModule, FormsModule, OrdenesClaveModalComponent],
     templateUrl: './inventario-tab.component.html',
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class InventarioTabComponent extends AbstractTabComponent implements AfterViewInit, OnDestroy {
     mostradoPorPrimeraVez = false;
     private invSrv = inject(InventarioService);
+    private citasSrv = inject(CitasService);
     private artSrv = inject(ArticulosService);
     private unidadesSrv = inject(UnidadesService);
     private trazSrv = inject(TrazabilidadService);
@@ -69,15 +73,20 @@ export class InventarioTabComponent extends AbstractTabComponent implements Afte
     private balanceoService = inject(BalanceoService);
     private kitsService = inject(KitsService);
 
-    private env = inject(EnvironmentInjector);
+    private injector = inject(Injector);
+    private destroyRef = inject(DestroyRef);
+    private initTimer?: ReturnType<typeof setTimeout>;
+    private rdlsRequest?: Subscription;
 
     // cache reactivo de factores: key = `${clave}__${clues}`
     private factoresMap = signal<Map<string, FactorUnidad>>(new Map());
     private gruposMapa = signal<Map<string, { categoria: string; grupoInsumo: string }>>(new Map());
+    private versionCatalogos = signal(0);
     // grupoFiltro = signal<string>('');
 
     // para evitar disparar múltiples fetches simultáneos
     private fetchingKeys = new Set<string>();
+    private consultasFactorActivas = signal<ReadonlySet<string>>(new Set());
 
     // Filtros UI
     query = signal('');
@@ -139,13 +148,12 @@ export class InventarioTabComponent extends AbstractTabComponent implements Afte
         top.addEventListener('scroll', this.onTopScroll, { passive: true });
         window.addEventListener('resize', this.onResize);
 
-        // ✅ crear el effect dentro de un injection context válido
-        runInInjectionContext(this.env, () => {
-            effect(() => {
-                this.pageSlice(); // lee la signal/computed
-                queueMicrotask(() => this.measureGrid());
+        effect(() => {
+            this.pageSlice();
+            queueMicrotask(() => {
+                if (!this.destroyRef.destroyed) this.measureGrid();
             });
-        });
+        }, { injector: this.injector });
 
         this.cargarKitsRutaSalud();
         this.onRdlSModeChange('INV_ALL');
@@ -166,28 +174,30 @@ export class InventarioTabComponent extends AbstractTabComponent implements Afte
         super();
         this.constructorDeTab();
         // Si viene con parámetros de ruta (que la ruta contenga el texto 'existencias'), hacer this.isActive = true
-        if (activatedRoute.snapshot.url[0].path === 'existencias') {
+        if (activatedRoute.snapshot.url[0]?.path === 'existencias') {
             this.isActive = true;
             this.mostradoPorPrimeraVez = true;
-            setTimeout(() => { this.cargarKitsAfterInit(); }, 100);
+            this.initTimer = setTimeout(() => this.cargarKitsAfterInit(), 100);
         }
     }
 
     constructorDeTab() {
         this.invSrv.loadCitasSlimIfNeeded();
         // 0) Cargar grupos de claves una vez (cachea e indexa)
-        this.gruposSrv.load().subscribe(mp => {
+        this.gruposSrv.load().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(mp => {
             // lo guardamos como Map<string, {categoria, grupoInsumo}>
             const flat = new Map<string, { categoria: string; grupoInsumo: string }>();
             for (const [k, v] of mp.entries()) flat.set(k, { categoria: v.categoria, grupoInsumo: v.grupoInsumo });
             this.gruposMapa.set(flat);
         });
         // 1)  Cargar unidades una vez (cachea e indexa)
-        this.unidadesSrv.load().subscribe();
+        this.unidadesSrv.load().pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe(() => this.versionCatalogos.update(version => version + 1));
         // 2)  Cargar proveedores una vez (cachea e indexa)
-        this.provSrv.load().subscribe();
+        this.provSrv.load().pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe(() => this.versionCatalogos.update(version => version + 1));
         // 3) Almacenes (ya lo emite tu servicio)
-        this.invSrv.inventario$.subscribe(rows => {
+        this.invSrv.inventario$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(rows => {
             if (!rows || rows.length === 0) {
                 rows = this.storageSolicitudService.getInventarioFromLocalStorage();
             }
@@ -197,7 +207,7 @@ export class InventarioTabComponent extends AbstractTabComponent implements Afte
         // 4) Hospitales: combinamos TODAS las existencias$ (map) en un solo arreglo
         const existenciasStreams = Array.from(this.invSrv.existencias$.values());
         if (existenciasStreams.length) {
-            combineLatest(existenciasStreams).subscribe(listas => {
+            combineLatest(existenciasStreams).pipe(takeUntilDestroyed(this.destroyRef)).subscribe(listas => {
                 const merged = ([] as Inventario[]).concat(...listas);
                 this.hospitales.set(merged);
             });
@@ -205,7 +215,7 @@ export class InventarioTabComponent extends AbstractTabComponent implements Afte
 
         // 6) Artículos → mapa por clave { descripcion, presentacion }
         // TODO: Corregir la obtencion de articulo para que traiga campos descripcion y presentacion
-        this.artSrv.getArticulosMapa?.().subscribe((m: any) => {
+        this.artSrv.getArticulosMapa?.().pipe(takeUntilDestroyed(this.destroyRef)).subscribe((m: any) => {
             this.articulosMapa.set(m ?? {});
         });
 
@@ -216,17 +226,18 @@ export class InventarioTabComponent extends AbstractTabComponent implements Afte
 
         // 8)🔎 Prefetch de factores para las filas visibles (página actual)
         effect(() => {
-            const current = this.pageSlice(); // filas ya enriquecidas con clave, lote, clues (ver mapRow)
+            const current = this.pageEntries();
             // junta los pares únicos clave__clues
             const missing: Array<{ clave: string; cluesimb: string; key: string }> = [];
             const cache = this.factoresMap();
+            const keysInBatch = new Set<string>();
 
-            for (const r of current) {
+            for (const { row: r, factorKey: key } of current) {
                 const clave = r.clave;
                 const cluesimb = (r.clues || '').trim();
                 if (!clave || !cluesimb) continue;
-                const key = `${clave}__${cluesimb}`;
-                if (!cache.has(key) && !this.fetchingKeys.has(key)) {
+                if (!cache.has(key) && !this.fetchingKeys.has(key) && !keysInBatch.has(key)) {
+                    keysInBatch.add(key);
                     missing.push({ clave, cluesimb, key });
                 }
             }
@@ -234,24 +245,33 @@ export class InventarioTabComponent extends AbstractTabComponent implements Afte
             if (!missing.length) return;
 
             // dispara en paralelo pero con cache y control de re-entradas
-            (async () => {
-                for (const m of missing) this.fetchingKeys.add(m.key);
-                try {
-                    const results = await Promise.all(
-                        missing.map(({ clave, cluesimb }) => this.trazSrv.getFactorConversionPorUnidad(clave, cluesimb))
-                    );
-                    const next = new Map(cache);
-                    for (let i = 0; i < missing.length; i++) {
-                        const k = missing[i].key;
-                        next.set(k, results[i]);
-                        this.fetchingKeys.delete(k);
-                    }
-                    this.factoresMap.set(next); // trigger recompute de rows
-                } catch {
-                    // en error, liberamos llaves para reintentos futuros
-                    for (const m of missing) this.fetchingKeys.delete(m.key);
-                }
-            })();
+            for (const { key } of missing) this.fetchingKeys.add(key);
+            this.consultasFactorActivas.update(actuales => new Set([...actuales, ...keysInBatch]));
+            from(Promise.allSettled(
+                missing.map(({ clave, cluesimb, key }) =>
+                    this.trazSrv.getFactorConversionPorUnidad(clave, cluesimb).finally(() => {
+                        if (this.destroyRef.destroyed) return;
+                        this.consultasFactorActivas.update(actuales => {
+                            const siguientes = new Set(actuales);
+                            siguientes.delete(key);
+                            return siguientes;
+                        });
+                    }))
+            )).pipe(
+                takeUntilDestroyed(this.destroyRef),
+                finalize(() => {
+                    for (const { key } of missing) this.fetchingKeys.delete(key);
+                }),
+            ).subscribe(results => {
+                if (!results.some(result => result.status === 'fulfilled')) return;
+                this.factoresMap.update(current => {
+                    const next = new Map(current);
+                    results.forEach((result, i) => {
+                        if (result.status === 'fulfilled') next.set(missing[i].key, result.value);
+                    });
+                    return next;
+                });
+            });
         });
 
         effect(() => {
@@ -276,7 +296,7 @@ export class InventarioTabComponent extends AbstractTabComponent implements Afte
 
         effect(() => {
             // cuando cambian filtros/paginación, actualizamos gráficos con TODO el filtrado (no solo slice)
-            this.filtered();
+            this.filteredEntries();
         });
     }
 
@@ -324,9 +344,12 @@ export class InventarioTabComponent extends AbstractTabComponent implements Afte
     }
 
     // 🔎 Mapeo a las 18 columnas + extras
-    rows = computed<InventarioVistaRow[]>(() => {
-        const cpms = new Set<string>(); // this.cpmsSet();
+    private indexedRows = computed(() => {
+        // Los índices de unidades y proveedores se actualizan al completar sus catálogos.
+        this.versionCatalogos();
         const grupos = this.gruposMapa();
+        const citasPorLote = this.invSrv.citasByClaveLote();
+        const articulos = this.articulosMapa();
 
         const mapRow = (inv: Inventario, tipo: 'HOSPITAL' | 'ALMACEN'): InventarioVistaRow => {
             const clave = this.invSrv.normalizarClave(inv.clave);
@@ -339,14 +362,10 @@ export class InventarioTabComponent extends AbstractTabComponent implements Afte
 
             // 2) Citas y Artículos
             const keyCita = `${clave}__${cleanLote(inv.lote)}`;
-            const citas = this.invSrv.citasByClaveLote().get(keyCita) || [];
-            const art = this.articulosMapa()[clave] ?? {};
+            const citas = citasPorLote.get(keyCita) || [];
+            const art = articulos[clave] ?? {};
 
-            // 3) Factor por clave+clues
-            const keyFactor = `${clave}__${clues}`;
-            const factor = this.factoresMap().get(keyFactor); // { en_dispensacion, cantidad_fc }
             const dispBase = Math.max(0, toNum(inv.disponible) - toNum(inv.comprometidos));
-            const dispAjustado = aplicarFactor(dispBase, factor);
 
             // 4) categoria de clave
             let grupoInsumo: string | null = null;
@@ -371,6 +390,7 @@ export class InventarioTabComponent extends AbstractTabComponent implements Afte
             return {
                 entidadFederativa: 'BAJA CALIFORNIA',
                 clues,
+                procedencia: inv.procedencia,
                 ordenDeSuministro: ordenDeSuministro || null,
                 rfcProveedor: rfcProveedor,
                 fuenteFinanciamiento: fuenteFin,
@@ -380,10 +400,10 @@ export class InventarioTabComponent extends AbstractTabComponent implements Afte
                 grupoInsumo,
                 descripcion: safeStr(inv.descripcion) || art.descripcion || null,
                 precioUnitario: precioUnitario,
-                valorTotal: (precioUnitario != null ? precioUnitario * dispAjustado : null),
+                valorTotal: (precioUnitario != null ? precioUnitario * dispBase : null),
                 insumoEnCPM: 'SI', // cpms.has(clave) ? 'SI' : 'NO',
                 estadoInsumo: 1,
-                inventarioDisponible: dispAjustado,
+                inventarioDisponible: dispBase,
                 unidadMedida: art.presentacion ?? null,
                 lote: cleanLote(inv.lote),
                 fechaCaducidad: inv.caducidad ?
@@ -398,57 +418,154 @@ export class InventarioTabComponent extends AbstractTabComponent implements Afte
         };
 
 
-        const hos = this.hospitales().map(r => mapRow(r, 'HOSPITAL'));
-        const alm = this.almacenes().map(r => mapRow(r, 'ALMACEN'));
+        const indexar = (inv: Inventario, tipo: 'HOSPITAL' | 'ALMACEN') => {
+            const row = mapRow(inv, tipo);
+            return {
+                row,
+                factorKey: `${row.clave}__${row.clues}`,
+                claveRdlS: this.invSrv.normalizarClave(row.clave),
+                textos: [row.clave, row.descripcion, row.lote, row.unidadOrigenTexto, row.clues, row.procedencia?.cluesimb]
+                    .map(value => (value ?? '').toLowerCase()),
+                caducidadVisible: caducidadParaTabla(inv.caducidad, row.fechaCaducidad),
+                recepcionVisible: fechaRegistrada(inv.fecha_entrada) ? row.fechaRecepcion : null,
+                caducidadOriginal: inv.caducidad,
+                recepcionOriginal: inv.fecha_entrada,
+            };
+        };
+        const hos = this.hospitales().map(r => indexar(r, 'HOSPITAL'));
+        const alm = this.almacenes().map(r => indexar(r, 'ALMACEN'));
         return [...hos, ...alm];
     });
 
-    filtered = computed(() => {
+    private filteredEntries = computed(() => {
         const q = this.query().toLowerCase().trim();
         const f = this.fuente();
 
         // Nota: aquí kitSel realmente solo sirve para disparar onKitRutaChange; el filtro lo manda el setRutas
-        const kitSel = this.kitRutaSaludElegido();
+        this.kitRutaSaludElegido();
         const setRdlS = this.clavesRutasSalud();
 
-        return this.rows().filter(r => {
-            // 1) Fuente
-            const okFuente = (f === 'ALL') || (r.tipoFuente === f);
-
-            // 2) RdlS: si ya hay set cargado, filtramos por claves del set
-            //    (con 'ALL' el backend te trae todas las claves de todos los kits)
-            const okRdlS = !setRdlS
-                ? true
-                : setRdlS.has(this.invSrv.normalizarClave(r.clave));
-
-            // 3) Texto (tu búsqueda actual)
-            const okText = !q
-                || (r.clave ?? '').toLowerCase().includes(q)
-                || (r.descripcion ?? '').toLowerCase().includes(q)
-                || (r.lote ?? '').toLowerCase().includes(q)
-                || (r.unidadOrigenTexto ?? '').toLowerCase().includes(q)
-                || (r.clues ?? '').toLowerCase().includes(q);
-
-            return okFuente && okRdlS && okText;
-        });
+        return this.indexedRows().filter(({ row, claveRdlS, textos }) =>
+            (f === 'ALL' || row.tipoFuente === f)
+            && (!setRdlS || setRdlS.has(claveRdlS))
+            && (!q || textos.some(texto => texto.includes(q))));
     });
 
-    totalItems = computed(() => this.filtered().length);
-    pageSlice = computed(() => {
+    totalItems = computed(() => this.filteredEntries().length);
+    private pageEntries = computed(() => {
         const p = this.page(), ps = this.pageSize();
         const start = (p - 1) * ps;
-        return this.filtered().slice(start, start + ps);
+        return this.filteredEntries().slice(start, start + ps);
     });
+
+    // Cada entrada representa una ocurrencia distinta en la versión vigente del inventario.
+    trackByFila = (index: number) => this.pageEntries()[index];
+
+    private aplicarFactores(entries: ReturnType<typeof this.indexedRows>): InventarioVistaRow[] {
+        const factores = this.factoresMap();
+        return entries.map(({ row, factorKey }) => {
+            const inventarioDisponible = aplicarFactor(row.inventarioDisponible, factores.get(factorKey));
+            if (inventarioDisponible === row.inventarioDisponible) return row;
+            return {
+                ...row,
+                inventarioDisponible,
+                valorTotal: row.precioUnitario != null ? row.precioUnitario * inventarioDisponible : null,
+            };
+        });
+    }
+
+    pageSlice = computed(() => this.aplicarFactores(this.pageEntries()));
+    presentacionPagina = computed(() => {
+        const factores = this.factoresMap();
+        const activas = this.consultasFactorActivas();
+        return this.pageEntries().map(({ factorKey, caducidadVisible, recepcionVisible }) => {
+            const factor = factores.get(factorKey);
+            const convertida = factor?.en_dispensacion === 1
+                && Number.isFinite(Number(factor.cantidad_fc)) && Number(factor.cantidad_fc) > 1;
+            return {
+                caducidadVisible,
+                recepcionVisible,
+                conversion: convertida ? 'Convertida' : activas.has(factorKey)
+                    ? 'Conversión pendiente' : 'Cantidad base · conversión sin verificar',
+            };
+        });
+    });
+    filtered = computed(() => this.aplicarFactores(this.filteredEntries()));
 
     prevPage() { this.page.set(Math.max(1, this.page() - 1)); }
     nextPage() { if (this.page() * this.pageSize() < this.totalItems()) this.page.set(this.page() + 1); }
 
     ngOnDestroy() {
+        clearTimeout(this.initTimer);
         const grid = this.gridScroll?.nativeElement;
         const top = this.topScroll?.nativeElement;
         if (grid) grid.removeEventListener('scroll', this.onGridScroll);
         if (top) top.removeEventListener('scroll', this.onTopScroll);
         window.removeEventListener('resize', this.onResize);
+    }
+
+    readonly ordenesWindowDays = 30;
+    readonly ordenesIncluyeNoRecibidas = true;
+    readonly ordenesLimit = 200;
+    ordenesModalVisible = signal(false);
+    ordenesModalClave = signal('');
+    ordenesModalEstado = signal<OrdenesModalEstado>('idle');
+    ordenesModalRows = signal<OrdenSuministroClaveRow[]>([]);
+    ordenesModalError = signal('');
+    private ordenesSub?: Subscription;
+    private ordenesRequestSeq = 0;
+    private ordenesTriggerEl: HTMLElement | null = null;
+
+    consultarOrdenesDeClave(clave: string, event?: Event) {
+        if (event?.currentTarget instanceof HTMLElement) {
+            this.ordenesTriggerEl = event.currentTarget;
+        }
+        const claveNorm = this.invSrv.normalizarClave(clave ?? '').trim().toUpperCase();
+        if (!claveNorm) return;
+
+        this.ordenesSub?.unsubscribe();
+        const seq = ++this.ordenesRequestSeq;
+
+        this.ordenesModalClave.set(claveNorm);
+        this.ordenesModalVisible.set(true);
+        this.ordenesModalEstado.set('loading');
+        this.ordenesModalRows.set([]);
+        this.ordenesModalError.set('');
+
+        this.ordenesSub = this.citasSrv
+            .getCitasPorClaveXClave({
+                clave: claveNorm,
+                windowDays: this.ordenesWindowDays,
+                incluyeNoRecibidas: this.ordenesIncluyeNoRecibidas,
+                limit: this.ordenesLimit,
+            })
+            .subscribe({
+                next: (resp: { rows?: OrdenSuministroClaveRow[] }) => {
+                    if (seq !== this.ordenesRequestSeq || !this.ordenesModalVisible()) return;
+                    const rows = Array.isArray(resp?.rows) ? resp.rows : [];
+                    this.ordenesModalRows.set(rows);
+                    this.ordenesModalEstado.set(rows.length > 0 ? 'loaded' : 'empty');
+                },
+                error: () => {
+                    if (seq !== this.ordenesRequestSeq || !this.ordenesModalVisible()) return;
+                    this.ordenesModalError.set('No fue posible consultar las órdenes de suministro.');
+                    this.ordenesModalEstado.set('error');
+                },
+            });
+    }
+
+    cerrarOrdenesModal() {
+        this.ordenesRequestSeq++;
+        this.ordenesSub?.unsubscribe();
+        this.ordenesModalVisible.set(false);
+        const trigger = this.ordenesTriggerEl;
+        this.ordenesTriggerEl = null;
+        queueMicrotask(() => trigger?.focus?.());
+    }
+
+    reintentarOrdenesModal() {
+        const clave = this.ordenesModalClave();
+        if (clave) this.consultarOrdenesDeClave(clave);
     }
 
     joinUnique(list: Array<string | null | undefined>): string {
@@ -484,6 +601,7 @@ export class InventarioTabComponent extends AbstractTabComponent implements Afte
 
     exportarExcel() {
         // 1) Tomamos TODO lo filtrado (no solo la página)
+        const entries = this.filteredEntries();
         const rows = this.filtered();
 
         // 👇 comparación estricta (respeta acento y mayúsculas)
@@ -521,7 +639,8 @@ export class InventarioTabComponent extends AbstractTabComponent implements Afte
         ] as const;
 
         // 3) Mapeo a la forma requerida
-        const data = rows.map(r => {
+        const data = rows.map((r, i) => {
+            const { caducidadOriginal, recepcionOriginal } = entries[i];
             const incluirGrupo = esMedOMat(r.categoria);
             const unidad = (r.clues && this.unidadesSrv.findByCluesimb(r.clues)?.nombre)
                 || r.unidadOrigenTexto
@@ -541,22 +660,15 @@ export class InventarioTabComponent extends AbstractTabComponent implements Afte
                 'DESCRIPCIÓN': r.descripcion ?? '',
                 'PRECIO UNITARIO': r.precioUnitario ?? null,
                 'VALOR TOTAL': r.valorTotal ?? null,
-                'INSUMO EN CPM': r.insumoEnCPM ?? 'NO',
-                'ESTADO DEL INSUMO': r.estadoInsumo ?? 1,
+                'INSUMO EN CPM': null,
+                'ESTADO DEL INSUMO': null,
                 'INVENTARIO DISPONIBLE': r.inventarioDisponible ?? 0,
                 'UNIDAD DE MEDIDA': r.unidadMedida ?? '',
                 'LOTE': r.lote ?? '',
 
-                // ⬇⬇ aquí el formateo fijo a 'dd/mm/yyyy 00:00:00', sin UTC
-                'FECHA DE CADUCIDAD': formatExcelDate0(
-                    r.fechaCaducidad, '31/12/2025 00:00:00'
-                ),
-                'FECHA DE FABRICACIÓN': formatExcelDate0(
-                    r.fechaFabricacion, '01/01/2025 00:00:00'
-                ),
-                'FECHA DE RECEPCIÓN': formatExcelDate0(
-                    r.fechaRecepcion, '01/01/2025 00:00:00'
-                ),
+                'FECHA DE CADUCIDAD': formatExcelDate0(caducidadOriginal, r.fechaCaducidad),
+                'FECHA DE FABRICACIÓN': null,
+                'FECHA DE RECEPCIÓN': formatExcelDate0(recepcionOriginal, r.fechaRecepcion),
             };
         });
 
@@ -588,7 +700,7 @@ export class InventarioTabComponent extends AbstractTabComponent implements Afte
         ];
 
         const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, ws, 'Inventario');
+        XLSX.utils.book_append_sheet(wb, ws, 'Existencias');
 
         // 6) Nombre del archivo con timestamp
         const stamp = new Date();
@@ -598,7 +710,7 @@ export class InventarioTabComponent extends AbstractTabComponent implements Afte
         const hh = String(stamp.getHours()).padStart(2, '0');
         const mi = String(stamp.getMinutes()).padStart(2, '0');
         const ss = String(stamp.getSeconds()).padStart(2, '0');
-        const filename = `Inventario_IMSSB_${yyyy}${mm}${dd}_${hh}${mi}${ss}.xlsx`;
+        const filename = `Existencias_IMSSB_${yyyy}${mm}${dd}_${hh}${mi}${ss}.xlsx`;
 
         // 7) Descargar
         XLSX.writeFile(wb, filename, { bookType: 'xlsx' });
@@ -607,7 +719,7 @@ export class InventarioTabComponent extends AbstractTabComponent implements Afte
     private cargarKitsRutaSalud(): void {
         this.loadingKitsRuta.set(true);
 
-        this.kitsService.list().subscribe({
+        this.kitsService.list().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
             next: (resp: any[]) => {
                 const list = (resp ?? []).map(k => k.codigo as string);
                 this.kitsRuta.set(list.sort());
@@ -626,7 +738,13 @@ export class InventarioTabComponent extends AbstractTabComponent implements Afte
 
         const kitParam = value === 'ALL' ? undefined : value;
 
-        this.balanceoService.obtenerClavesRutasSalud(kitParam).subscribe({
+        this.cargarClavesRdlS(kitParam);
+    }
+
+    private cargarClavesRdlS(kitParam?: string) {
+        this.rdlsRequest?.unsubscribe();
+        this.rdlsRequest = this.balanceoService.obtenerClavesRutasSalud(kitParam)
+            .pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
             next: (resp: any) => {
                 const set = new Set<string>(
                     (resp.claves ?? []).map((c: string) => this.invSrv.normalizarClave(c))
@@ -634,8 +752,8 @@ export class InventarioTabComponent extends AbstractTabComponent implements Afte
                 this.clavesRutasSalud.set(set);
             },
             error: (err) => {
-                console.error('Error cargando claves de Rutas de la Salud', err);
-                this.clavesRutasSalud.set(null);
+                console.error('Error cargando claves de RdlS', err);
+                this.onRdlSModeChange('INV_ALL');
             },
         });
     }
@@ -645,6 +763,7 @@ export class InventarioTabComponent extends AbstractTabComponent implements Afte
 
         // ✅ Caso 1: Inventario · todas (sin filtro RdlS)
         if (value === 'INV_ALL') {
+            this.rdlsRequest?.unsubscribe();
             this.clavesRutasSalud.set(null);  // null => "no aplicar filtro"
             return;                           // y NO pegamos al backend
         }
@@ -652,22 +771,12 @@ export class InventarioTabComponent extends AbstractTabComponent implements Afte
         // ✅ Caso 2: RdlS · todas o kit específico
         const kitParam = (value === 'RDLS_ALL') ? undefined : value;
 
-        this.balanceoService.obtenerClavesRutasSalud(kitParam).subscribe({
-            next: (resp: any) => {
-                const set = new Set<string>(
-                    (resp.claves ?? []).map((c: string) => this.invSrv.normalizarClave(c))
-                );
-                this.clavesRutasSalud.set(set);
-            },
-            error: (err) => {
-                console.error('Error cargando claves de RdlS', err);
-                this.clavesRutasSalud.set(null); // fallback: no filtrar
-            },
-        });
+        this.cargarClavesRdlS(kitParam);
     }
 
     protected override onTabActivated(): void {
         if (this.mostradoPorPrimeraVez === false) {
+            this.mostradoPorPrimeraVez = true;
             this.cargarKitsAfterInit(); // default: inventario completo
         }
     }
@@ -690,6 +799,57 @@ function aplicarFactor(disponible: number, factor?: FactorUnidad): number {
 // ===== helpers =====
 function toNum(v: any): number { const n = Number(v); return isFinite(n) ? n : 0; }
 function safeStr(v: any): string | null { return v == null ? null : String(v); }
+const TIJUANA_FORMATTER = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Tijuana',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+});
+
+export function caducidadParaTabla(original: Inventario['caducidad'], fechaFormateada: string): string | null {
+    if (!fechaRegistrada(original)) return null;
+    if (typeof original !== 'string') return fechaFormateada;
+
+    const texto = original.trim();
+    const fechaCivil = /^(\d{4}-\d{2}-\d{2})(?:T00:00:00(?:\.000)?Z)?$/.exec(texto);
+    if (fechaCivil) return fechaCivil[1];
+
+    const tijuanaUtc = /^(\d{4}-\d{2}-\d{2})T(07|08):00:00(?:\.000)?Z$/.exec(texto);
+    if (tijuanaUtc) {
+        const instante = new Date(texto);
+        if (!Number.isFinite(instante.getTime())) return fechaFormateada;
+        const partes = Object.fromEntries(
+            TIJUANA_FORMATTER.formatToParts(instante).map(p => [p.type, p.value])
+        );
+        const fechaTijuana = `${partes['year']}-${partes['month']}-${partes['day']}`;
+        const esMedianocheTijuana =
+            partes['hour'] === '00' && partes['minute'] === '00' && partes['second'] === '00';
+        if (esMedianocheTijuana && fechaTijuana === tijuanaUtc[1]) {
+            return fechaTijuana;
+        }
+    }
+
+    return fechaFormateada;
+}
+
+function fechaRegistrada(valor: string | Date | null): boolean {
+    if (valor instanceof Date) return Number.isFinite(valor.getTime());
+    if (typeof valor !== 'string') return false;
+    const texto = valor.trim();
+    const iso = /^(\d{4})-(\d{2})-(\d{2})(?=$|[T ])/.exec(texto);
+    const local = /^(\d{2})\/(\d{2})\/(\d{4})(?=$| )/.exec(texto);
+    if (!iso && !local) return false;
+    const [anio, mes, dia] = (iso ? iso.slice(1) : [local![3], local![2], local![1]]).map(Number);
+    const fecha = new Date(Date.UTC(anio, mes - 1, dia));
+    return fecha.getUTCFullYear() === anio && fecha.getUTCMonth() === mes - 1 && fecha.getUTCDate() === dia
+        && (texto.length === 10 || (iso
+            ? Number.isFinite(Date.parse(texto))
+            : /^\d{2}\/\d{2}\/\d{4} (?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(texto)));
+}
 function formatOrDefault(d: any, fallback: string) {
     // null/undefined/cadena vacía → fallback
     if (d == null || d === '') return fallback;
@@ -728,42 +888,17 @@ function slicePartida(p?: string | number | null) {
     return m ? m[0] : String(p);
 }
 
-function formatExcelDate0(d: any, fallback: string) {
-    // 1) vacío → fallback
-    if (d == null || d === '') return fallback;
+function formatExcelDate0(original: Inventario['caducidad'], fechaProyectada: string): string | null {
+    if (!fechaRegistrada(original)) return null;
 
-    // 2) si ya es string:
-    if (typeof d === 'string') {
-        const s = d.trim();
-        if (!s || s.includes('NaN')) return fallback;
+    const texto = typeof original === 'string' ? original.trim() : fechaProyectada;
+    const isoCivil = /^(\d{4})-(\d{2})-(\d{2})(?:T00:00:00\.000Z)?$/.exec(texto);
+    if (isoCivil) return `${isoCivil[3]}/${isoCivil[2]}/${isoCivil[1]} 00:00:00`;
 
-        // a) ISO corto: YYYY-MM-DD → dd/mm/yyyy 00:00:00
-        const iso = /^(\d{4})-(\d{2})-(\d{2})$/;
-        const mIso = s.match(iso);
-        if (mIso) {
-            const [, yyyy, mm, dd] = mIso;
-            return `${dd}/${mm}/${yyyy} 00:00:00`;
-        }
+    const fechaLocal = /^(\d{2})\/(\d{2})\/(\d{4})(?:\s+\d{2}:\d{2}:\d{2})?$/.exec(texto);
+    if (fechaLocal) return `${fechaLocal[1]}/${fechaLocal[2]}/${fechaLocal[3]} 00:00:00`;
 
-        // b) Ya viene como dd/mm/yyyy o dd/mm/yyyy hh:mm:ss → normalizar a 00:00:00
-        const dmy = /^(\d{2})\/(\d{2})\/(\d{4})(?:\s+\d{2}:\d{2}:\d{2})?$/;
-        const mDmy = s.match(dmy);
-        if (mDmy) {
-            const [, dd, mm, yyyy] = mDmy;
-            return `${dd}/${mm}/${yyyy} 00:00:00`;
-        }
-
-        // c) Otro string → lo dejamos tal cual (mejor no tocar)
-        return s;
-    }
-
-    // 3) Date u otros tipos -> formatear a dd/mm/yyyy 00:00:00 sin cambiar huso
-    const dt = d instanceof Date ? d : new Date(d);
-    if (isNaN(+dt)) return fallback;
-    const pad = (n: number) => String(n).padStart(2, '0');
-    const dd = pad(dt.getDate());
-    const mm = pad(dt.getMonth() + 1);
-    const yyyy = dt.getFullYear();
-    return `${dd}/${mm}/${yyyy} 00:00:00`;
+    // Mantener la representación histórica para timestamps con hora o desplazamiento.
+    return texto;
 }
 

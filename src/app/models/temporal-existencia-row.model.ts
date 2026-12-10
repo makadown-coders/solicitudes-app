@@ -1,5 +1,5 @@
 export type TemporalExistenciaRow = {
-  fuente: 'SAS'|'SALUS';
+  fuente: string | null;
   alias_sas?: string | null;
   cluessa?: string | null;
   cluesimb?: string | null;

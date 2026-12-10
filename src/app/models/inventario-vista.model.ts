@@ -4,7 +4,10 @@
  * Usado en dashboard abasto > Inventario
  * Improvisando algo para los locos de cdmx
  */
+import type { ProcedenciaInventario } from './Inventario';
+
 export interface InventarioVistaRow {
+  procedencia?: ProcedenciaInventario;
   // 1
   entidadFederativa: string;               // "BAJA CALIFORNIA"
   // 2

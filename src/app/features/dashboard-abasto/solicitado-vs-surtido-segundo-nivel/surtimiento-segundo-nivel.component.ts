@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@a
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
+import { CoberturaClavesComponent, ResumenClavesComponent, resumirClaves } from '../cobertura-claves';
 import {
   ConsultaSurtimiento2N,
   FilaSurtimiento2N,
@@ -11,11 +12,12 @@ import {
   ZonaAlmacen2N,
 } from '../../../models/SurtimientoSegundoNivelModels';
 import { SurtimientoSegundoNivelService } from '../../../services/surtimiento-segundo-nivel.service';
+import { agregarResumenEjecutivo, hojaOperativa, porcentajeExcel } from '../surtimiento-excel-resumen';
 
 @Component({
   selector: 'app-surtimiento-segundo-nivel',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink],
+  imports: [CommonModule, FormsModule, RouterLink, CoberturaClavesComponent, ResumenClavesComponent],
   templateUrl: './surtimiento-segundo-nivel.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -85,34 +87,26 @@ export class SurtimientoSegundoNivelComponent {
   });
 
   readonly hospitales = computed(() => {
-    const map = new Map<string, { nombre: string; municipio: string; jurisdiccion: string; clues: string; evaluables: number; cubiertas: number; parciales: number; cantidad: number; cubierta: number }>();
+    const map = new Map<string, { nombre: string; municipio: string; jurisdiccion: string; clues: string; evaluables: number; cubiertas: number; parciales: number; solicitadas: number; sinSalida: number; sinCoberturaConMovimiento: number }>();
     for (const f of this.pedidosFiltrados()) {
-      const h = map.get(f.clues) ?? { nombre: f.nombre, municipio: f.municipio, jurisdiccion: f.jurisdiccion, clues: f.clues, evaluables: 0, cubiertas: 0, parciales: 0, cantidad: 0, cubierta: 0 };
+      const h = map.get(f.clues) ?? { nombre: f.nombre, municipio: f.municipio, jurisdiccion: f.jurisdiccion, clues: f.clues, evaluables: 0, cubiertas: 0, parciales: 0, solicitadas: 0, sinSalida: 0, sinCoberturaConMovimiento: 0 };
       map.set(f.clues, h);
+      if (f.clave && (f.solicitado ?? 0) > 0) h.solicitadas++;
       if (f.cobertura === null || f.solicitado === null || f.solicitado <= 0) continue;
       h.evaluables++;
-      h.cantidad += f.solicitado;
-      h.cubierta += f.cubierto ?? 0;
       if ((f.cubierto ?? 0) >= f.solicitado) h.cubiertas++;
       else if ((f.cubierto ?? 0) > 0) h.parciales++;
+      else if (!f.tieneMovimientoSas && !f.tieneMovimientoCita) h.sinSalida++;
+      else h.sinCoberturaConMovimiento++;
     }
     return [...map.values()].map(h => ({
       ...h,
+      noEvaluables: h.solicitadas - h.evaluables,
       porClaves: h.evaluables ? (100 * h.cubiertas) / h.evaluables : null,
-      porCantidad: h.cantidad ? (100 * h.cubierta) / h.cantidad : null,
     })).sort((a, b) => (b.porClaves ?? -1) - (a.porClaves ?? -1) || a.nombre.localeCompare(b.nombre, 'es'));
   });
 
-  readonly resumen = computed(() => {
-    const filas = this.pedidosFiltrados().filter(f => f.cobertura !== null);
-    const solicitado = filas.reduce((s, f) => s + (f.solicitado ?? 0), 0);
-    const surtidoSas = filas.reduce((s, f) => s + f.surtidoSas, 0);
-    const recibidoCita = filas.reduce((s, f) => s + f.recibidoCita, 0);
-    const surtidoTotal = filas.reduce((s, f) => s + f.surtidoTotal, 0);
-    const cubierto = filas.reduce((s, f) => s + (f.cubierto ?? 0), 0);
-    const pendiente = filas.reduce((s, f) => s + (f.pendiente ?? 0), 0);
-    return { solicitado, surtidoSas, recibidoCita, surtidoTotal, pendiente, cobertura: solicitado ? (100 * cubierto) / solicitado : null };
-  });
+  readonly resumen = computed(() => resumirClaves(this.hospitales()));
 
   totalPaginas(total: number): number { return Math.max(1, Math.ceil(total / this.registrosPorPagina)); }
   paginar<T>(rows: T[], page: number): T[] {
@@ -197,48 +191,64 @@ export class SurtimientoSegundoNivelComponent {
     const r = this.informe();
     if (!r || this.pendiente()) return;
     const x = await import('xlsx');
+    if (r !== this.informe() || this.pendiente()) return;
     const libro = x.utils.book_new();
-    const hoja = (nombre: string, datos: unknown[][]) => x.utils.book_append_sheet(libro, x.utils.aoa_to_sheet(datos), nombre);
+    const hoja = (nombre: string, filas: unknown[][], anchos?: number[]) => hojaOperativa(x, libro, nombre, filas, anchos);
     const zonasTxt = r.zonas.join(', ');
     const notaCitas = 'Las citas con recepciones parciales múltiples se atribuyen a la ventana mediante fecha_recepcion_max. SAS y Citas son circuitos operativos independientes.';
+
+    const hospitales = this.hospitales();
+    const resumen = this.resumen();
+    const pedidos = this.pedidosFiltrados();
+    const sinSolicitud = this.sinPedidoFiltradas();
+    const sustituciones = this.sustitucionesFiltradas();
+    const filtros = [
+      ['Jurisdicción', this.jurisdiccion()], ['Municipio', this.municipio()],
+      ['Hospital / CLUES', this.unidad()], ['CNIS', this.clave()], ['Tipo de insumo', this.tipoInsumo()],
+    ].filter(([, valor]) => valor.trim()).map(([nombre, valor]) => nombre + ': ' + valor.trim());
+    agregarResumenEjecutivo(x, libro, 'Resumen ejecutivo', {
+      nivel: 'Segundo',
+      corte: r.corte,
+      parametros: [
+        ['Ventana A · Solicitudes V2', r.ventanaSolicitudes.desde + ' a ' + r.ventanaSolicitudes.hasta],
+        ['Ventana B · SAS y Citas', r.ventanaSalidas.desde + ' a ' + r.ventanaSalidas.hasta],
+        ['Almacenes SAS', zonasTxt || 'N/D'],
+        ['Fuentes de abastecimiento', 'Salidas SAS y recepciones Citas (CDMX/proveedores)'],
+        ['Filtros aplicados', filtros.join(' · ') || 'Todos'],
+      ],
+      resumen,
+      sinSalidaEvaluables: resumen.sinSalida,
+      sinCoberturaConMovimiento: hospitales.reduce((total, h) => total + h.sinCoberturaConMovimiento, 0),
+      unidades: hospitales, sinSolicitud: sinSolicitud.length, incidencias: r.incidencias.length, sustituciones: sustituciones.length,
+      notas: [
+        'Ventanas inclusivas e independientes en America/Tijuana. La selección de almacenes aplica únicamente a SAS.',
+        'SAS registra salidas de almacén. La recepción física se confirma por separado.',
+        notaCitas,
+        ...r.limitacionesTemporales,
+      ],
+    });
+    hoja('Cobertura por hospital', [
+      ['Jurisdicción', 'Municipio', 'Hospital', 'CLUES', 'Claves solicitadas', 'Claves evaluables', 'Cubiertas', 'Parciales', '% Claves abastecidas'],
+      ...hospitales.map(h => [h.jurisdiccion, h.municipio, h.nombre, h.clues, h.solicitadas, h.evaluables, h.cubiertas, h.parciales, porcentajeExcel(h.porClaves)]),
+    ], [20, 20, 42, 18, 20, 20, 14, 14, 23]);
+
+    for (const [nombre, filas] of [['Conciliación', pedidos], ['Sin solicitud', sinSolicitud]] as const) {
+      hoja(nombre, [
+        ['Jurisdicción', 'Municipio', 'Hospital', 'CLUES', 'Clave CNIS', 'Descripción', 'Tipo de insumo', 'Solicitado V2', 'Surtido SAS', 'Recibido Citas', 'Total estimado', 'Cubierto', 'Pendiente', 'Excedente', 'Estado'],
+        ...filas.map(f => [f.jurisdiccion, f.municipio, f.nombre, f.clues, f.clave, f.descripcion, f.tipoInsumo, f.solicitado, f.surtidoSas, f.recibidoCita, f.surtidoTotal, f.cubierto, f.pendiente, f.excedente, f.estado]),
+      ], [20, 20, 42, 18, 19, 54, 24, 16, 16, 16, 18, 14, 14, 14, 34]);
+    }
+
+    hoja('Incidencias', [['Incidencia'], ...r.incidencias.map(i => [i])], [75]);
+
+    hoja('Sustituciones potenciales', [
+      ['Jurisdicción', 'Municipio', 'Hospital', 'CLUES', 'Clave solicitada', 'Pendiente directo', 'Clave sustituta', 'Fuente', 'Cantidad sustituta', 'Factor', 'Equivalente potencial', 'Potencial aplicable', 'Relación', 'Ambigua'],
+      ...sustituciones.map(s => [s.jurisdiccion, s.municipio, s.nombre, s.clues, s.claveSolicitada, s.pendienteDirecto, s.claveSustituta, s.fuente, s.cantidadSustituta, s.factor, s.cantidadEquivalente, s.potencialAplicable, s.estado, s.ambigua ? 'Sí' : 'No']),
+    ]);
 
     hoja('Corte', [
       ['Ventana A: Solicitudes V2 desde', 'Ventana A: Solicitudes V2 hasta', 'Ventana B: SAS + Citas desde', 'Ventana B: SAS + Citas hasta', 'Zonas SAS seleccionadas', 'Fecha de corte', 'Metodología de Citas'],
       [r.ventanaSolicitudes.desde, r.ventanaSolicitudes.hasta, r.ventanaSalidas.desde, r.ventanaSalidas.hasta, zonasTxt, r.corte, notaCitas],
-    ]);
-
-    for (const [nombre, filas] of [['Conciliación', this.pedidosFiltrados()], ['Sin solicitud', this.sinPedidoFiltradas()]] as const) {
-      hoja(nombre, [
-        ['Jurisdicción', 'Municipio', 'Hospital', 'CLUES', 'Clave CNIS', 'Descripción', 'Tipo de insumo', 'Solicitado V2', 'Surtido SAS', 'Recibido Citas', 'Total estimado', 'Cubierto', 'Pendiente', 'Excedente', 'Cobertura %', 'Estado'],
-        ...filas.map(f => [f.jurisdiccion, f.municipio, f.nombre, f.clues, f.clave, f.descripcion, f.tipoInsumo, f.solicitado, f.surtidoSas, f.recibidoCita, f.surtidoTotal, f.cubierto, f.pendiente, f.excedente, f.cobertura === null ? 'N/D' : Number(f.cobertura.toFixed(2)), f.estado]),
-      ]);
-    }
-
-    hoja('Incidencias', [['Incidencia'], ...r.incidencias.map(i => [i])]);
-
-    hoja('Sustituciones potenciales', [
-      ['Jurisdicción', 'Municipio', 'Hospital', 'CLUES', 'Clave solicitada', 'Pendiente directo', 'Clave sustituta', 'Fuente', 'Cantidad sustituta', 'Factor', 'Equivalente potencial', 'Potencial aplicable', 'Relación', 'Ambigua'],
-      ...this.sustitucionesFiltradas().map(s => [s.jurisdiccion, s.municipio, s.nombre, s.clues, s.claveSolicitada, s.pendienteDirecto, s.claveSustituta, s.fuente, s.cantidadSustituta, s.factor, s.cantidadEquivalente, s.potencialAplicable, s.estado, s.ambigua ? 'Sí' : 'No']),
-    ]);
-
-    hoja('Cobertura por hospital', [
-      ['Jurisdicción', 'Municipio', 'Hospital', 'CLUES', 'Claves evaluables', 'Cubiertas', 'Parciales', '% Claves abastecidas', 'Cobertura por cantidad %'],
-      ...this.hospitales().map(h => [h.jurisdiccion, h.municipio, h.nombre, h.clues, h.evaluables, h.cubiertas, h.parciales, h.porClaves === null ? 'N/D' : Number(h.porClaves.toFixed(2)), h.porCantidad === null ? 'N/D' : Number(h.porCantidad.toFixed(2))]),
-    ]);
-
-    const res = this.resumen();
-    hoja('Resumen ejecutivo', [
-      ['Ventana A: Solicitudes V2', r.ventanaSolicitudes.desde, r.ventanaSolicitudes.hasta],
-      ['Ventana B: Abastecimiento (SAS + Citas)', r.ventanaSalidas.desde, r.ventanaSalidas.hasta],
-      ['Zonas SAS seleccionadas', zonasTxt],
-      ['Fecha de corte', r.corte],
-      ['Solicitado V2', res.solicitado],
-      ['Fuente SAS (salidas)', res.surtidoSas],
-      ['Fuente Citas (recepciones)', res.recibidoCita],
-      ['Total estimado (SAS + Citas)', res.surtidoTotal],
-      ['Pendiente estimado', res.pendiente],
-      ['Cobertura estimada %', res.cobertura === null ? 'N/D' : Number(res.cobertura.toFixed(2))],
-      ['Metodología', notaCitas],
     ]);
 
     x.writeFile(libro, `Surtimiento-Segundo-Nivel-A_${r.ventanaSolicitudes.desde}_a_${r.ventanaSolicitudes.hasta}-B_${r.ventanaSalidas.desde}_a_${r.ventanaSalidas.hasta}.xlsx`);

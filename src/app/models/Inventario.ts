@@ -2,7 +2,15 @@
 /**
  * Interfaz para la estructura de un inventario
  */
+export interface ProcedenciaInventario {
+    cluesimb?: string | null;
+    cluessa?: string | null;
+    alias_sas?: string | null;
+    fuente?: string | null;
+}
+
 export class Inventario {
+    public procedencia?: ProcedenciaInventario;
     public clave: string;
     public partida: string;
     public descripcion: string;
