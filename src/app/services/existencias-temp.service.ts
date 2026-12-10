@@ -48,6 +48,21 @@ export class ExistenciasTempService {
     });
   }
 
+  detalleUnidadActual(cluesimb: string): Observable<TempRow[]> {
+    return this.http.get<{ rows: TempRow[] }>(`${this.baseUrl}/by-unidad-full`, {
+      params: { cluesimb },
+      cache: 'no-store',
+      headers: { 'X-Skip-Loader': '1' },
+    }).pipe(map(res => res.rows));
+  }
+
+  detalleAlmacenesActual(): Observable<TempRow[]> {
+    return this.http.get<{ rows: TempRow[] }>(`${this.baseUrl}/almacenes-full`, {
+      cache: 'no-store',
+      headers: { 'X-Skip-Loader': '1' },
+    }).pipe(map(res => res.rows));
+  }
+
   /**
    * Devuelve la existencia total por clave_cnis de la unidad con CLUES IMB
    * dado, o vacío si no hay clave. La respuesta se almacena en cache (memoria)

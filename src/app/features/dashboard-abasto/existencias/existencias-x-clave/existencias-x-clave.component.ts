@@ -118,6 +118,8 @@ export class ExistenciasXClaveComponent extends AbstractTabComponent implements 
 
     // Variable para loading mientras se busca toda la info sobre la clave
     loadingClave = signal(false);
+    errorExistencias = signal('');
+    private readonly consultaDirecta: boolean;
     ordenesExpandidas = signal(typeof window !== 'undefined' && window.innerWidth >= 1024);
 
     toggleOrdenes(): void {
@@ -126,22 +128,14 @@ export class ExistenciasXClaveComponent extends AbstractTabComponent implements 
 
     constructor(activatedRoute: ActivatedRoute) {
         super();
-        if (activatedRoute.snapshot.url[0].path === 'xclave') {
-            // contenido de existencias.component... pero como aqui no es subtab, se reusa.
-            this.inventarioService.existencias$.forEach((value, key) => {
-                value.pipe(takeUntil(this.onDestroy$)).subscribe({
-                    next: (data: Inventario[]) => {
-                        // console.log('Cargando existencias de unidad', key);
-                        this.existenciaUnidades.set(key, data as Inventario[]);
-                    }
-                });
-            });
+        this.consultaDirecta = activatedRoute.snapshot.url[0]?.path === 'xclave';
+        if (this.consultaDirecta) {
             this.isActive = true;
         }
     }
 
     ngOnInit(): void {
-        void this.cargarInfoSnapshot();
+        if (!this.consultaDirecta) void this.cargarInfoSnapshot();
         // console.log('ExistenciasXClaveComponent ngOnInit');
         if (this.isActive && !this.mostradoPorPrimeraVez) {
             this.onTabActivated();
@@ -215,8 +209,17 @@ export class ExistenciasXClaveComponent extends AbstractTabComponent implements 
     }
 
     async selectClave(item: any, skipLocalStorage = false) {
+        if (this.consultaDirecta && this.loadingClave()) return;
+        skipLocalStorage ||= this.consultaDirecta;
+        this.errorExistencias.set('');
         this.loadingClave.set(true);
         try {
+            if (this.consultaDirecta) {
+                this.claveConfirmada = false;
+                this.citasHalladasPorClave = [];
+                this.citaParaDescripcionDeClave = null;
+                this.existenciaAlmacenes = new InventarioDisponibles();
+            }
             this.claveBusqueda = item.clave;
 
             if (!skipLocalStorage) {
@@ -230,6 +233,10 @@ export class ExistenciasXClaveComponent extends AbstractTabComponent implements 
             this.cdRef.detectChanges();
             await this.filtrarClave(skipLocalStorage);
             this.claveConfirmada = true;
+        } catch (error) {
+            if (!this.consultaDirecta) throw error;
+            this.datosAgrupados = [];
+            this.errorExistencias.set('No se pudo consultar la información actual. Vuelve a seleccionar la clave.');
         } finally {
             this.loadingClave.set(false);
         }
@@ -349,6 +356,26 @@ export class ExistenciasXClaveComponent extends AbstractTabComponent implements 
         ].filter((x): x is string => !!x);
 
         const cpmsPorUnidad = new Map<string, number>();
+        const saldosActuales = new Map<string, number>();
+        if (this.consultaDirecta) {
+            const [unidades, almacenes] = await Promise.all([
+                Promise.all(hospitalesData.map(async hospital => {
+                    const filas = await firstValueFrom(this.existenciasTempService.detalleUnidadActual(hospital.cluesimb));
+                    const saldo = filas.reduce((total, fila) =>
+                        this.inventarioService.normalizarClave(fila.clave_cnis) === clave
+                            ? total + Number(fila.existencia) : total, 0);
+                    return [hospital.key, saldo] as const;
+                })),
+                firstValueFrom(this.existenciasTempService.detalleAlmacenesActual()),
+            ]);
+            for (const [unidad, saldo] of unidades) saldosActuales.set(unidad, saldo);
+            this.inventario = almacenes
+                .filter(fila => this.inventarioService.normalizarClave(fila.clave_cnis) === clave)
+                .map(fila => Object.assign(new Inventario(), {
+                    clave, almacen: fila.alias_sas ?? '', disponible: Number(fila.existencia), comprometidos: 0,
+                }));
+            await this.cargarInfoSnapshot();
+        }
         // asegurar que el cache por unidad esté cargado (in-flight + shareReplay ya lo hace eficiente)
         // y llenar cpmsPorUnidad
         await Promise.all(
@@ -384,7 +411,9 @@ export class ExistenciasXClaveComponent extends AbstractTabComponent implements 
             for (const hospital of hospitalesDeJurisdiccion) {
                 const hospitalClues = hospital.cluesimb;
 
-                const existenciaDisp = sumExistenciaPorClave(this.existenciaUnidades.get(hospital.key));
+                const existenciaDisp = this.consultaDirecta
+                    ? (saldosActuales.get(hospital.key) ?? 0)
+                    : sumExistenciaPorClave(this.existenciaUnidades.get(hospital.key));
 
                 const unidadResumen: UnidadClaveResumen = {
                     unidad: hospital?.nombre ?? hospitalClues,
@@ -464,7 +493,8 @@ export class ExistenciasXClaveComponent extends AbstractTabComponent implements 
         }
 
         this.calcularInventarioDisponible(this.claveFiltrada, skipLocalStorage);
-        this.buscarExistenciasDeClave(skipLocalStorage);
+        if (this.consultaDirecta) await this.buscarExistenciasDeClave(skipLocalStorage);
+        else void this.buscarExistenciasDeClave(skipLocalStorage);
     }
 
     private mostrarQueEstoyViendo() {
@@ -686,46 +716,48 @@ export class ExistenciasXClaveComponent extends AbstractTabComponent implements 
                     }
                 });
             } else {
-                const articulo = localStorage.getItem(StorageVariables.DASH_ABASTO_EXISTENCIAS_FILTRO_CLAVE);
-                // console.log('ExistenciasXClaveComponent - intentando carga de info desde localstorage', articulo);
-                if (articulo && articulo.includes('{')) {
-                    // console.log('ExistenciasXClaveComponent - cargando más info desde localstorage...');
-                    this.claveConfirmada = true;
-                    const item = JSON.parse(articulo) as Articulo;
-                    this.claveBusqueda = item.clave;
-                    // this.buscarFactor();
-                    this.claveFiltrada = item.clave;
-                    this.descripcion = item.descripcion;
-                    this.unidad = item.presentacion ?? '';
-                    // obtener de DASH_ABASTO_EXISTENCIAS_CITAS_X_CLAVE
-                    const citasls = localStorage.getItem(StorageVariables.DASH_ABASTO_EXISTENCIAS_CITAS_X_CLAVE);
-                    if (citasls) {
-                        this.citasHalladasPorClave = JSON.parse(citasls) as Cita[];
-                    }
-                    // obtener de DASH_ABASTO_EXISTENCIAS_EXC_ALMACENES
-                    const exc = localStorage.getItem(StorageVariables.DASH_ABASTO_EXISTENCIAS_EXC_ALMACENES);
-                    if (exc) {
-                        this.existenciaAlmacenes = JSON.parse(exc) as InventarioDisponibles;
-                    }
+                if (!this.consultaDirecta) {
+                    const articulo = localStorage.getItem(StorageVariables.DASH_ABASTO_EXISTENCIAS_FILTRO_CLAVE);
+                    // console.log('ExistenciasXClaveComponent - intentando carga de info desde localstorage', articulo);
+                    if (articulo && articulo.includes('{')) {
+                        // console.log('ExistenciasXClaveComponent - cargando más info desde localstorage...');
+                        this.claveConfirmada = true;
+                        const item = JSON.parse(articulo) as Articulo;
+                        this.claveBusqueda = item.clave;
+                        // this.buscarFactor();
+                        this.claveFiltrada = item.clave;
+                        this.descripcion = item.descripcion;
+                        this.unidad = item.presentacion ?? '';
+                        // obtener de DASH_ABASTO_EXISTENCIAS_CITAS_X_CLAVE
+                        const citasls = localStorage.getItem(StorageVariables.DASH_ABASTO_EXISTENCIAS_CITAS_X_CLAVE);
+                        if (citasls) {
+                            this.citasHalladasPorClave = JSON.parse(citasls) as Cita[];
+                        }
+                        // obtener de DASH_ABASTO_EXISTENCIAS_EXC_ALMACENES
+                        const exc = localStorage.getItem(StorageVariables.DASH_ABASTO_EXISTENCIAS_EXC_ALMACENES);
+                        if (exc) {
+                            this.existenciaAlmacenes = JSON.parse(exc) as InventarioDisponibles;
+                        }
 
-                    // obtener de DASH_ABASTO_EXISTENCIAS_EXC_DATOS_AGRUPADOS
-                    const exc2 = localStorage.getItem(StorageVariables.DASH_ABASTO_EXISTENCIAS_EXC_DATOS_AGRUPADOS);
-                    if (exc2) {
-                        this.datosAgrupados = JSON.parse(exc2) as AlmacenClaveResumen[];
-                    }
+                        // obtener de DASH_ABASTO_EXISTENCIAS_EXC_DATOS_AGRUPADOS
+                        const exc2 = localStorage.getItem(StorageVariables.DASH_ABASTO_EXISTENCIAS_EXC_DATOS_AGRUPADOS);
+                        if (exc2) {
+                            this.datosAgrupados = JSON.parse(exc2) as AlmacenClaveResumen[];
+                        }
 
-                    // obtener de DASH_ABASTO_EXISTENCIAS_EXC_CITA_PARA_DESCRIPCION_DE_CLAVE
-                    const exc3 = localStorage.getItem(StorageVariables.DASH_ABASTO_EXISTENCIAS_EXC_CITA_PARA_DESCRIPCION_DE_CLAVE);
-                    if (exc3 && exc3.includes('{')) {
-                        this.citaParaDescripcionDeClave = JSON.parse(exc3) as Cita;
-                    }
+                        // obtener de DASH_ABASTO_EXISTENCIAS_EXC_CITA_PARA_DESCRIPCION_DE_CLAVE
+                        const exc3 = localStorage.getItem(StorageVariables.DASH_ABASTO_EXISTENCIAS_EXC_CITA_PARA_DESCRIPCION_DE_CLAVE);
+                        if (exc3 && exc3.includes('{')) {
+                            this.citaParaDescripcionDeClave = JSON.parse(exc3) as Cita;
+                        }
 
-                    // obtener de DASH_ABASTO_EXISTENCIAS_EXC_FACTOR_MAP para this.factorMap
-                    const exc4 = localStorage.getItem(StorageVariables.DASH_ABASTO_EXISTENCIAS_EXC_FACTOR_MAP);
-                    if (exc4) {
-                        const mapEntries: [string, FactorUnidad][] = JSON.parse(exc4);
-                        this.factorMap = new Map(mapEntries);
-                        this.mostrarQueEstoyViendo();
+                        // obtener de DASH_ABASTO_EXISTENCIAS_EXC_FACTOR_MAP para this.factorMap
+                        const exc4 = localStorage.getItem(StorageVariables.DASH_ABASTO_EXISTENCIAS_EXC_FACTOR_MAP);
+                        if (exc4) {
+                            const mapEntries: [string, FactorUnidad][] = JSON.parse(exc4);
+                            this.factorMap = new Map(mapEntries);
+                            this.mostrarQueEstoyViendo();
+                        }
                     }
                 }
 
@@ -743,6 +775,7 @@ export class ExistenciasXClaveComponent extends AbstractTabComponent implements 
                     });
             }
 
+            if (this.consultaDirecta) return;
             this.inventarioService.inventario$
                 .pipe(takeUntil(this.onDestroy$))
                 .subscribe({
