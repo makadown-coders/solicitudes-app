@@ -130,6 +130,14 @@ export class TrazabilidadService {
     return this.getEstadoCargaGlobalFactores();
   }
 
+  async reintentarCargaGlobalFactores(): Promise<DiagnosticoCargaGlobalFactores> {
+    if (this.cargaGlobalEstado === 'error') {
+      this.cargaGlobalEstado = 'pending';
+      this.allFactoresPromise = this.cargarAllFactoresConversion();
+    }
+    return this.esperarCargaGlobalFactores();
+  }
+
   private async cargarAllFactoresConversion() {
     try {
       const allFactores = await firstValueFrom(

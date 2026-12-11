@@ -3,6 +3,11 @@
 <div class="p-4 space-y-4">
   <h1 class="text-lg font-bold text-green-900">Existencias</h1>
   <p class="text-xs text-amber-800">Vigencia y completitud del corte no verificadas.</p>
+  @if (exportError()) {
+    <div class="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800" role="alert">
+      {{ exportError() }}
+    </div>
+  }
   <!-- Filtros -->
   <div class="flex flex-wrap items-center gap-3">
     <!-- Búsqueda -->

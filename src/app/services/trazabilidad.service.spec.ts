@@ -122,4 +122,30 @@ describe('TrazabilidadService · carga global de factores', () => {
     expect(diag.tieneCacheRestaurada).toBeTrue();
     expect(diag.totalEnMemoria).toBe(1);
   });
+
+  it('reintentarCargaGlobalFactores reinicia solo desde error, comparte promesa simultánea y no repite si ya es success', async () => {
+    initService();
+    const req1 = httpMock.expectOne(URL);
+    req1.flush('Error', { status: 500, statusText: 'Server Error' });
+    expect((await service.esperarCargaGlobalFactores()).estado).toBe('error');
+
+    const p1 = service.reintentarCargaGlobalFactores();
+    const p2 = service.reintentarCargaGlobalFactores();
+    expect(service.getEstadoCargaGlobalFactores().estado).toBe('pending');
+
+    const req2 = httpMock.expectOne(URL);
+    req2.flush({
+      success: true,
+      data: [{ clave: '010.000.0101.00', cluesimb: 'BCIMB0001', factor: 4 }],
+    });
+
+    const [d1, d2] = await Promise.all([p1, p2]);
+    expect(d1.estado).toBe('success');
+    expect(d2.estado).toBe('success');
+    expect(d1.totalEnMemoria).toBe(1);
+
+    const d3 = await service.reintentarCargaGlobalFactores();
+    expect(d3.estado).toBe('success');
+    httpMock.expectNone(URL);
+  });
 });

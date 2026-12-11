@@ -70,7 +70,10 @@ describe('InventarioTabComponent · ciclo de vida y concurrencia', () => {
                     peticiones.set(kit ?? 'ALL', response);
                     return response;
                 } } },
-                { provide: TrazabilidadService, useValue: { getFactorConversionPorUnidad: buscarFactor } },
+                { provide: TrazabilidadService, useValue: {
+                    getFactorConversionPorUnidad: buscarFactor,
+                    esperarCargaGlobalFactores: () => Promise.resolve({ estado: 'success', tieneCacheRestaurada: false, totalEnMemoria: 0 }),
+                } },
                 { provide: CitasService, useValue: { getCitasPorClaveXClave } },
             ],
         });
@@ -337,11 +340,16 @@ describe('InventarioTabComponent · ciclo de vida y concurrencia', () => {
                 nombres.push(this.download);
             });
             spyOn(URL, 'revokeObjectURL');
+            buscarFactor.and.callFake((_c: string, u: string) =>
+                Promise.resolve(u === 'H' ? { clave, cluesimb: 'H', en_dispensacion: 1, cantidad_fc: 3 } : undefined)
+            );
             c.exportarExcel();
+            flushMicrotasks();
             hospitales.next(hospitales.value.map(r => ({
                 ...r, procedencia: { cluesimb: 'ORIGINAL-H', fuente: 'sacia-onco' },
             })));
             c.exportarExcel();
+            flushMicrotasks();
             expect(blobs.length).toBe(2);
             tick(60000);
             fixture.destroy();
@@ -502,6 +510,126 @@ describe('InventarioTabComponent · ciclo de vida y concurrencia', () => {
         const tr = fixture.nativeElement.querySelector('tbody tr') as HTMLTableRowElement;
         expect(tr.cells.length).toBe(16);
         expect(tr.cells[15].textContent?.trim()).toBe('2028-09-30');
+        fixture.destroy();
+    }));
+
+    it('exportarExcel captura snapshot, espera factores globales, deduplica pares y bloquea descargas simultáneas', fakeAsync(() => {
+        let resolverCarga!: (v: { estado: 'success' | 'error'; tieneCacheRestaurada: boolean; totalEnMemoria: number }) => void;
+        const trazaSrv = TestBed.inject(TrazabilidadService) as any;
+        spyOn(trazaSrv, 'esperarCargaGlobalFactores').and.returnValue(
+            new Promise(resolve => { resolverCarga = resolve; })
+        );
+        buscarFactor.and.callFake((_clave: string, unidad: string) =>
+            Promise.resolve(unidad === 'H' ? { clave, cluesimb: 'H', en_dispensacion: 1, cantidad_fc: 2 } : undefined)
+        );
+
+        hospitales.next([
+            fila('H', 'L1'),
+            fila('H', 'L2'),
+            fila('', 'L3'),
+        ]);
+        const fixture = entrar();
+        const c = fixture.componentInstance;
+
+        const libros: XLSX.WorkBook[] = [];
+        spyOn(XLSX.utils, 'book_append_sheet').and.callFake((wb: XLSX.WorkBook, ws: XLSX.WorkSheet, name?: string) => {
+            const sheetName = name ?? 'Existencias';
+            wb.SheetNames.push(sheetName);
+            wb.Sheets[sheetName] = ws;
+            libros.push(wb);
+            return sheetName;
+        });
+        spyOn(URL, 'createObjectURL').and.returnValue('blob:test');
+        spyOn(HTMLAnchorElement.prototype, 'click');
+        spyOn(URL, 'revokeObjectURL');
+
+        c.exportarExcel();
+        c.exportarExcel(); // simultánea ignorada
+        expect(c.exportandoExcel()).toBeTrue();
+
+        // Cambio de filtro durante la espera no debe alterar el snapshot capturado
+        c.query.set('L3');
+        fixture.detectChanges();
+
+        resolverCarga({ estado: 'success', tieneCacheRestaurada: false, totalEnMemoria: 1 });
+        flushMicrotasks();
+        fixture.detectChanges();
+
+        expect(c.exportandoExcel()).toBeFalse();
+        expect(libros.length).toBe(1);
+        const hoja = libros[0].Sheets['Existencias'];
+        expect(hoja['P2'].v).toBe(5); // H L1: 10 / 2
+        expect(hoja['P3'].v).toBe(5); // H L2: 10 / 2
+        expect(hoja['P4'].v).toBe(10); // sin CLUES: base 10
+        fixture.destroy();
+    }));
+
+    it('exportarExcel no genera archivo y muestra aviso cuando esperarCargaGlobalFactores falla', fakeAsync(() => {
+        const trazaSrv = TestBed.inject(TrazabilidadService) as any;
+        spyOn(trazaSrv, 'esperarCargaGlobalFactores').and.returnValue(
+            Promise.resolve({ estado: 'error', tieneCacheRestaurada: false, totalEnMemoria: 0 })
+        );
+        hospitales.next([fila('H')]);
+        const fixture = entrar();
+        const c = fixture.componentInstance;
+        const appendSpy = spyOn(XLSX.utils, 'book_append_sheet');
+
+        c.exportarExcel();
+        flushMicrotasks();
+        fixture.detectChanges();
+
+        expect(appendSpy).not.toHaveBeenCalled();
+        expect(c.exportError()).toContain('No fue posible obtener los factores de conversión. Puedes reintentar la exportación.');
+        expect(c.exportandoExcel()).toBeFalse();
+        fixture.destroy();
+    }));
+
+    it('exportarExcel permite recuperar la descarga en el segundo clic tras un fallo inicial', fakeAsync(() => {
+        const trazaSrv = TestBed.inject(TrazabilidadService) as any;
+        let estadoActual: 'error' | 'success' = 'error';
+        trazaSrv.getEstadoCargaGlobalFactores = () => ({
+            estado: estadoActual,
+            tieneCacheRestaurada: false,
+            totalEnMemoria: 0,
+        });
+        trazaSrv.esperarCargaGlobalFactores = jasmine.createSpy().and.callFake(() =>
+            Promise.resolve({ estado: estadoActual, tieneCacheRestaurada: false, totalEnMemoria: 0 })
+        );
+        trazaSrv.reintentarCargaGlobalFactores = jasmine.createSpy().and.returnValues(
+            Promise.resolve({ estado: 'error', tieneCacheRestaurada: false, totalEnMemoria: 0 }),
+            Promise.resolve({ estado: 'success', tieneCacheRestaurada: false, totalEnMemoria: 1 })
+        );
+        buscarFactor.and.returnValue(Promise.resolve({ clave, cluesimb: 'H', en_dispensacion: 1, cantidad_fc: 2 }));
+
+        hospitales.next([fila('H')]);
+        const fixture = entrar();
+        const c = fixture.componentInstance;
+
+        const libros: XLSX.WorkBook[] = [];
+        spyOn(XLSX.utils, 'book_append_sheet').and.callFake((wb: XLSX.WorkBook, ws: XLSX.WorkSheet, name?: string) => {
+            const sheetName = name ?? 'Existencias';
+            wb.SheetNames.push(sheetName);
+            wb.Sheets[sheetName] = ws;
+            libros.push(wb);
+            return sheetName;
+        });
+        spyOn(URL, 'createObjectURL').and.returnValue('blob:test');
+        spyOn(HTMLAnchorElement.prototype, 'click');
+        spyOn(URL, 'revokeObjectURL');
+
+        // Primer clic: falla
+        c.exportarExcel();
+        flushMicrotasks();
+        expect(libros.length).toBe(0);
+        expect(c.exportError()).toContain('No fue posible obtener los factores de conversión');
+
+        // Segundo clic: reintenta y descarga
+        c.exportarExcel();
+        flushMicrotasks();
+        expect(trazaSrv.reintentarCargaGlobalFactores).toHaveBeenCalledTimes(2);
+        expect(c.exportError()).toBe('');
+        expect(libros.length).toBe(1);
+        expect(libros[0].Sheets['Existencias']['P2'].v).toBe(5);
         fixture.destroy();
     }));
 });

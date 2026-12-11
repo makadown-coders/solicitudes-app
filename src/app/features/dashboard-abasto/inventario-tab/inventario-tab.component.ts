@@ -599,10 +599,59 @@ export class InventarioTabComponent extends AbstractTabComponent implements Afte
     }
 
 
-    exportarExcel() {
+    exportandoExcel = signal(false);
+    exportError = signal('');
+
+    async exportarExcel() {
+        if (this.exportandoExcel()) return;
+        this.exportandoExcel.set(true);
+        this.exportError.set('');
+
         // 1) Tomamos TODO lo filtrado (no solo la página)
         const entries = this.filteredEntries();
-        const rows = this.filtered();
+
+        try {
+            const estadoPrevio = this.trazSrv.getEstadoCargaGlobalFactores?.();
+            const diag = estadoPrevio?.estado === 'error' && this.trazSrv.reintentarCargaGlobalFactores
+                ? await this.trazSrv.reintentarCargaGlobalFactores()
+                : await this.trazSrv.esperarCargaGlobalFactores();
+
+            if (diag.estado === 'error') {
+                this.exportError.set('No fue posible obtener los factores de conversión. Puedes reintentar la exportación.');
+                return;
+            }
+
+            const factoresSnapshot = new Map<string, FactorUnidad | undefined>();
+            const paresUnicos = new Map<string, { clave: string; clues: string }>();
+
+            for (const entry of entries) {
+                const clues = (entry.row.clues ?? '').trim();
+                if (!clues || !entry.row.clave) continue;
+                if (!paresUnicos.has(entry.factorKey)) {
+                    paresUnicos.set(entry.factorKey, { clave: entry.row.clave, clues });
+                }
+            }
+
+            for (const [key, par] of paresUnicos.entries()) {
+                const factor = await this.trazSrv.getFactorConversionPorUnidad(par.clave, par.clues);
+                factoresSnapshot.set(key, factor);
+            }
+
+            const rows = entries.map(entry => {
+                const r = entry.row;
+                const clues = (r.clues ?? '').trim();
+                const factor = clues ? factoresSnapshot.get(entry.factorKey) : undefined;
+                const base = r.inventarioDisponible ?? 0;
+                const disp = (factor && factor.cantidad_fc > 1)
+                    ? Math.round((base / factor.cantidad_fc) * 100) / 100
+                    : base;
+                const valorTotal = r.precioUnitario != null ? r.precioUnitario * disp : null;
+                return {
+                    ...r,
+                    inventarioDisponible: disp,
+                    valorTotal,
+                };
+            });
 
         // 👇 comparación estricta (respeta acento y mayúsculas)
         const esMedOMat = (cat?: string | null) => {
@@ -714,6 +763,9 @@ export class InventarioTabComponent extends AbstractTabComponent implements Afte
 
         // 7) Descargar
         XLSX.writeFile(wb, filename, { bookType: 'xlsx' });
+        } finally {
+            this.exportandoExcel.set(false);
+        }
     }
 
     private cargarKitsRutaSalud(): void {
