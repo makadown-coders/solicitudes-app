@@ -20,6 +20,7 @@ import { FormsModule } from '@angular/forms';
 import { InventarioVistaRow } from '../../../models/inventario-vista.model';
 import { ArticulosService } from '../../../services/articulos.service';
 import { InventarioService } from '../../../services/inventario.service';
+import { ExistenciasTempService } from '../../../services/existencias-temp.service';
 import { CitasService } from '../../../services/citas.service';
 import { OrdenesClaveModalComponent, OrdenesModalEstado, OrdenSuministroClaveRow } from './ordenes-clave-modal.component';
 import { Inventario } from '../../../models/Inventario';
@@ -58,6 +59,25 @@ function normalizeCategoria(cat?: string | null): string {
 export class InventarioTabComponent extends AbstractTabComponent implements AfterViewInit, OnDestroy {
     mostradoPorPrimeraVez = false;
     private invSrv = inject(InventarioService);
+    private existenciasTempSrv = inject(ExistenciasTempService);
+
+    snapshotCargadoEn = signal<string | null>(null);
+    snapshotInfoLoaded = signal(false);
+
+    ngOnInit(): void {
+        this.existenciasTempSrv.snapshotInfo()
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe({
+                next: (info) => {
+                    this.snapshotCargadoEn.set(info?.cargado_en || null);
+                    this.snapshotInfoLoaded.set(true);
+                },
+                error: () => {
+                    this.snapshotCargadoEn.set(null);
+                    this.snapshotInfoLoaded.set(true);
+                },
+            });
+    }
     private citasSrv = inject(CitasService);
     private artSrv = inject(ArticulosService);
     private unidadesSrv = inject(UnidadesService);

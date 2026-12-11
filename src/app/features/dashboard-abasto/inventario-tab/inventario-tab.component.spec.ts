@@ -9,6 +9,7 @@ import { ArticulosService } from '../../../services/articulos.service';
 import { BalanceoService } from '../../../services/balanceo.service';
 import { GruposClavesService } from '../../../services/grupo-clases.service';
 import { InventarioService } from '../../../services/inventario.service';
+import { ExistenciasTempService } from '../../../services/existencias-temp.service';
 import { CitasService } from '../../../services/citas.service';
 import { KitsService } from '../../../services/kits.service';
 import { ProveedoresService } from '../../../services/proveedores.service';
@@ -75,6 +76,7 @@ describe('InventarioTabComponent · ciclo de vida y concurrencia', () => {
                     esperarCargaGlobalFactores: () => Promise.resolve({ estado: 'success', tieneCacheRestaurada: false, totalEnMemoria: 0 }),
                 } },
                 { provide: CitasService, useValue: { getCitasPorClaveXClave } },
+                { provide: ExistenciasTempService, useValue: { snapshotInfo: () => of({ cargado_en: '2026-12-10T18:30:00.000Z' }) } },
             ],
         });
     });
@@ -226,7 +228,7 @@ describe('InventarioTabComponent · ciclo de vida y concurrencia', () => {
         const c = fixture.componentInstance;
         const celda = (filaIndice: number, col: number) =>
             (fixture.nativeElement.querySelectorAll('tbody tr')[filaIndice].cells[col].textContent as string).trim();
-        expect(fixture.nativeElement.textContent).toContain('Vigencia y completitud del corte no verificadas.');
+        expect(fixture.nativeElement.textContent).toContain('Última actualización de existencias:');
         expect(c.totalItems()).toBe(7);
         expect([0, 1, 2, 3, 4, 5, 6].map(i => celda(i, 1))).toEqual(['H', 'H', 'J', 'K', 'Sin dato', 'A', 'B']);
         expect(c.pageSlice()[0].procedencia).toEqual(repetida.procedencia);
