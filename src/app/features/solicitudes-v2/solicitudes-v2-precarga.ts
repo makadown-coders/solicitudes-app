@@ -13,6 +13,7 @@ export interface FilaVistaPreviaV2 extends FilaPrecargaV2 {
   motivo: string;
   cantidadActual: number | null | undefined;
   sugerencia?: SolicitudV2Renglon | null;
+  sugerenciaDuplicada?: boolean;
 }
 
 export function clavesCandidatasSugerencia(clave: string): string[] {

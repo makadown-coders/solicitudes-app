@@ -176,11 +176,17 @@
                     @if (fila.renglon?.fueraUniverso) { <span class="text-amber-800">Fuera del universo</span> }
                     @if (!fila.renglon) { <span class="text-amber-800">Clave por revisar · {{ fila.motivo }}</span> }
                     @if (!fila.renglon && fila.sugerencia; as sug) {
-                      <span class="flex flex-wrap items-center gap-2 rounded bg-emerald-50 px-2 py-1 text-xs text-emerald-900">
-                        <span>¿Quisiste decir <strong>{{ sug.clave }}</strong>{{ sug.descripcion ? ' · ' + sug.descripcion : '' }}?</span>
-                        <button type="button" class="rounded border border-emerald-700 bg-white px-2 py-0.5 font-semibold text-emerald-800 hover:bg-emerald-100"
-                          (click)="aplicarSugerenciaPrecarga(fila)">Usar sugerencia</button>
-                      </span>
+                      @if (fila.sugerenciaDuplicada) {
+                        <span class="rounded bg-amber-50 px-2 py-1 text-xs text-amber-900">
+                          Posible coincidencia con <strong>{{ sug.clave }}</strong>, pero ya existe en este archivo (no se aplica para evitar duplicado).
+                        </span>
+                      } @else {
+                        <span class="flex flex-wrap items-center gap-2 rounded bg-emerald-50 px-2 py-1 text-xs text-emerald-900">
+                          <span>¿Quisiste decir <strong>{{ sug.clave }}</strong>{{ sug.descripcion ? ' · ' + sug.descripcion : '' }}?</span>
+                          <button type="button" class="rounded border border-emerald-700 bg-white px-2 py-0.5 font-semibold text-emerald-800 hover:bg-emerald-100"
+                            (click)="aplicarSugerenciaPrecarga(fila)">Usar sugerencia</button>
+                        </span>
+                      }
                     }
                     @if (fila.duplicada) { <span class="text-amber-800">Duplicada en el archivo</span> }
                     <span>{{ fila.cantidad === null ? 'Cantidad inválida' : 'Importada: ' + fila.cantidad }}</span>
