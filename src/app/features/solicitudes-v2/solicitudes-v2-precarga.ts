@@ -50,10 +50,19 @@ export function clavePrecarga(valor: unknown): string {
   if (typeof valor !== 'string') return '';
   const limpia = valor.trim().toUpperCase();
   if (!/^[0-9]+(?:\.[0-9]+)*$/.test(limpia) || limpia.length < 2 || limpia.length > 50) return '';
-  // Se corrige el sufijo .00 de 040, 060 y 080. Los sufijos válidos conservan su identidad.
-  const clave = limpia.replace(/^((?:040|060|080)[.][0-9]{3}[.][0-9]{4})[.]00$/, '$1');
-  if (/^((?:040|060|080)[0-9]{7})00$/.test(clave)) return clave.replace(/^(040|060|080)([0-9]{3})([0-9]{4})00$/, '$1.$2.$3');
+  // Se corrige el sufijo .00 de 060 y 080. Para 040 se conserva .00 (medicamento) y se formatea si viene sin puntos.
+  const clave = limpia.replace(/^((?:060|080)[.][0-9]{3}[.][0-9]{4})[.]00$/, '$1');
+  if (/^((?:060|080)[0-9]{7})00$/.test(clave)) return clave.replace(/^(060|080)([0-9]{3})([0-9]{4})00$/, '$1.$2.$3');
+  if (/^040[0-9]{9}$/.test(clave)) return clave.replace(/^(040)([0-9]{3})([0-9]{4})([0-9]{2})$/, '$1.$2.$3.$4');
   return clave;
+}
+
+export function variantesAlternas040(clave: string): string[] {
+  const c = clave.trim().toUpperCase();
+  if (!c.startsWith('040.')) return [];
+  if (/^040\.[0-9]{3}\.[0-9]{4}\.00$/.test(c)) return [c.slice(0, -3)];
+  if (/^040\.[0-9]{3}\.[0-9]{4}$/.test(c)) return [`${c}.00`];
+  return [];
 }
 
 function cantidadPrecarga(celda: XLSX.CellObject | undefined): number | null {
