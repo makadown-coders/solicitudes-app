@@ -14,7 +14,7 @@ import { SolicitudesV2ExcelService } from './solicitudes-v2-excel.service';
 import { MAX_CLAVES_VERIFICACION_V2, SolicitudesV2OperativoService } from './solicitudes-v2-operativo.service';
 import { SolicitudesV2PresentacionComponent } from './solicitudes-v2-presentacion.component';
 import { SolicitudesV2AyudaComponent } from './solicitudes-v2-ayuda.component';
-import { FilaVistaPreviaV2, clavesCandidatasSugerencia, leerPrecargaV2 } from './solicitudes-v2-precarga';
+import { FilaVistaPreviaV2, clavesCandidatasSugerencia, leerPrecargaV2, variantesAlternas040 } from './solicitudes-v2-precarga';
 
 type OperacionPreparadaV2 = Readonly<{ operacionId: string; contenido: string }>;
 
@@ -853,23 +853,33 @@ export class SolicitudesV2PageComponent implements OnInit {
       const resolver = async () => {
         while (secuencia === this.secuenciaPrecarga && siguiente < claves.length) {
           const clave = claves[siguiente++];
-          const local = catalogo.get(clave);
+          const intentos = [clave, ...variantesAlternas040(clave)];
+          const local = intentos.map(c => catalogo.get(c)).find(Boolean);
           if (local) {
             resultados.set(clave, { renglon: local, motivo: '', sugerencia: null });
             continue;
           }
           try {
-            const dato = await firstValueFrom(this.operativoApi.consultarClave(unidad.id, clave));
-            const vigente = catalogo.get(this.normalizarClave(dato.clave));
-            if (vigente) resultados.set(clave, { renglon: vigente, motivo: '', sugerencia: null });
-            else if (dato.estado === 'IDENTIFICADA' && !dato.perteneceUniverso) {
-              resultados.set(clave, { renglon: this.crearRenglonExterno(clave, null, dato), motivo: '', sugerencia: null });
+            let resuelto: SolicitudV2Renglon | null = null;
+            let ultimoDato: SolicitudV2ClaveInstitucional | null = null;
+            for (const intento of intentos) {
+              const dato = await firstValueFrom(this.operativoApi.consultarClave(unidad.id, intento));
+              ultimoDato = dato;
+              const vigente = catalogo.get(this.normalizarClave(dato.clave));
+              if (vigente) { resuelto = vigente; break; }
+              if (dato.estado === 'IDENTIFICADA' && !dato.perteneceUniverso) {
+                resuelto = this.crearRenglonExterno(this.normalizarClave(dato.clave), null, dato);
+                break;
+              }
+            }
+            if (resuelto) {
+              resultados.set(clave, { renglon: resuelto, motivo: '', sugerencia: null });
             } else {
               const sugerencia = await buscarSugerencia(clave);
               resultados.set(clave, {
                 renglon: null,
-                motivo: dato.estado === 'AMBIGUA' ? 'Ficha institucional ambigua.'
-                  : dato.perteneceUniverso ? 'La clave pertenece al universo, pero no está disponible en el catálogo activo.'
+                motivo: ultimoDato?.estado === 'AMBIGUA' ? 'Ficha institucional ambigua.'
+                  : ultimoDato?.perteneceUniverso ? 'La clave pertenece al universo, pero no está disponible en el catálogo activo.'
                   : 'Sin ficha institucional identificable.',
                 sugerencia,
               });

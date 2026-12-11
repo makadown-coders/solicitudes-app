@@ -1239,7 +1239,7 @@ describe('Identificación en Solicitudes V2', () => {
     expect(componente.mensajeConfirmacion()).toContain('folio-incierto');
   });
 
-  it('normaliza el sufijo .00 en precarga para claves 060, 040 y 080 sin alterar 010 ni sufijos distintos', async () => {
+  it('normaliza el sufijo .00 en precarga para 060 y 080 y conserva 040 completo (resolviendo 040 mochas contra catálogo)', async () => {
     const filas = await leerPrecargaV2(excel([
       ['Clave', 'Cantidad'],
       ['060.621.0523.00', 10],
@@ -1253,8 +1253,8 @@ describe('Identificación en Solicitudes V2', () => {
     expect(filas.map(f => f.clave)).toEqual([
       '060.621.0523',
       '060.621.0523',
-      '040.123.4567',
-      '040.123.4567',
+      '040.123.4567.00',
+      '040.123.4567.00',
       '080.235.1098',
       '010.000.0180.00',
       '060.621.0523.01',
