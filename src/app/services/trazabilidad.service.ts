@@ -9,6 +9,14 @@ import { MovimientoTrazabilidad } from '../models';
 type RawFactor = { en_dispensacion: number | boolean; cantidad_fc: number };
 type CachedFactor = RawFactor & { ts: number };
 
+export type EstadoCargaGlobalFactores = 'pending' | 'success' | 'error';
+
+export interface DiagnosticoCargaGlobalFactores {
+  estado: EstadoCargaGlobalFactores;
+  tieneCacheRestaurada: boolean;
+  totalEnMemoria: number;
+}
+
 @Injectable({ providedIn: 'root' })
 export class TrazabilidadService {
   private memCache = new Map<string, FactorUnidad>();
@@ -16,9 +24,12 @@ export class TrazabilidadService {
   private readonly STORAGE_KEY = 'TRAZA_FACTOR_CACHE_V2';
   private readonly TTL_MS = 24 * 60 * 60 * 1000;
   private allFactoresPromise: Promise<void>;
+  private cargaGlobalEstado: EstadoCargaGlobalFactores = 'pending';
+  private tieneCacheRestaurada = false;
 
   constructor(private http: HttpClient) {
     this.restoreFromStorage();
+    this.tieneCacheRestaurada = this.memCache.size > 0;
     this.pruneExpiredInStorage();
     this.allFactoresPromise = this.cargarAllFactoresConversion();
   }
@@ -106,20 +117,44 @@ export class TrazabilidadService {
     return { clave, cluesimb, en_dispensacion: 0, cantidad_fc: 1 };
   }
 
+  getEstadoCargaGlobalFactores(): DiagnosticoCargaGlobalFactores {
+    return {
+      estado: this.cargaGlobalEstado,
+      tieneCacheRestaurada: this.tieneCacheRestaurada,
+      totalEnMemoria: this.memCache.size,
+    };
+  }
+
+  async esperarCargaGlobalFactores(): Promise<DiagnosticoCargaGlobalFactores> {
+    await this.allFactoresPromise;
+    return this.getEstadoCargaGlobalFactores();
+  }
+
+  async reintentarCargaGlobalFactores(): Promise<DiagnosticoCargaGlobalFactores> {
+    if (this.cargaGlobalEstado === 'error') {
+      this.cargaGlobalEstado = 'pending';
+      this.allFactoresPromise = this.cargarAllFactoresConversion();
+    }
+    return this.esperarCargaGlobalFactores();
+  }
+
   private async cargarAllFactoresConversion() {
     try {
       const allFactores = await firstValueFrom(
         this.http.get<FactoresResponse>(`${environment.apiUrl}/trazabilidad/all-factores-conversion-v2`)
       );
 
-      if (!allFactores.success || !Array.isArray(allFactores.data)) {
+      if (!allFactores?.success || !Array.isArray(allFactores.data)) {
         this.memCache.clear();
         localStorage.removeItem(this.STORAGE_KEY);
+        this.cargaGlobalEstado = 'error';
         return;
       }
 
       this.saveAllToCache(allFactores.data);
+      this.cargaGlobalEstado = 'success';
     } catch {
+      this.cargaGlobalEstado = 'error';
       // Keep any restored localStorage cache; callers fall back to factor 1 if needed.
     }
   }

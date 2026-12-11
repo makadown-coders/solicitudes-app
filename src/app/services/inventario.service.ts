@@ -16,7 +16,7 @@ import {
 import { environment } from '../../environments/environment';
 import { PeriodoFechasService } from '../shared/periodo-fechas.service';
 import { ExcelService } from './excel.service';
-import { Inventario, InventarioRow } from '../models/Inventario';
+import { Inventario, InventarioRow, ProcedenciaInventario } from '../models/Inventario';
 import { Existencias, StorageVariables } from '../shared/storage-variables';
 import { CPMSFull, InventarioFull } from '../models/ElementosBase64';
 import { ClaveGrupo, CPMS } from '../models/CPMS';
@@ -30,6 +30,15 @@ import { hospitalesData, UnidadExistente } from '../models';
 function cleanLote(l?: string | null) {
   if (!l) return '';
   return l.replace(/[\/'']/g, '').slice(0, 20).trim();
+}
+
+function procedenciaOriginal({ cluesimb, cluessa, alias_sas, fuente }: TemporalExistenciaRow): ProcedenciaInventario {
+  return { cluesimb, cluessa, alias_sas, fuente };
+}
+
+interface LecturaConsolidada {
+  hospitales: { cluesimb: string; rows: TemporalExistenciaRow[] }[];
+  almacenes: { rows: TemporalExistenciaRow[] } | null;
 }
 
 @Injectable({
@@ -107,35 +116,7 @@ export class InventarioService {
       next: res => {
         const rows = res.rows ?? [];
 
-        // Mapeo TemporalExistenciaRow -> Inventario
-        const inventario: Inventario[] = rows.map(r => {
-          const i = new Inventario();
-          i.clave = r.clave_cnis;
-          i.partida = ''; // no viene, lo podemos enriquecer luego si hace falta
-          i.descripcion = ''; // se puede enriquecer con ArticulosService después
-          i.disponible = r.existencia;
-          i.almacen = (r.alias_sas ?? '').toUpperCase(); // o r.alias_sas / r.cluessa / lo que prefieras
-          i.comprometidos = 0;
-          i.lote = r.lote || '';
-          i.caducidad = r.fecha_caducidad as any;
-          i.fuente = ''; //(r.fuente ?? '').toUpperCase();
-          i.fecha_entrada = null;
-          return i;
-        });
-
-        const inventarioNormalizado = this.normalizarClavesInventario(inventario);
-
-        // Serializar + comprimir
-        const raw = JSON.stringify(inventarioNormalizado);
-        const compressed = LZString.compress(raw);
-        try {
-          localStorage.setItem(StorageVariables.SOLICITUD_INVENTARIO, compressed);
-          localStorage.setItem(StorageVariables.SOLICITUD_INVENTARIO_TS, new Date().toISOString());
-        } catch {
-          console.warn('😱 InventarioService.refrescarDatosInventarioDesdePostgres() - localStorage lleno, omitiendo guardado');
-        }
-
-        this.inventarioSubject.next(inventarioNormalizado as Inventario[]);
+        this.publicarAlmacenes(rows);
         this.cargandoInventarioBehaviorSubject.next(false);
       },
       error: err => {
@@ -322,26 +303,7 @@ export class InventarioService {
           this.existenciasSubject.get(existencia)!.next([]);
           return;
         }
-        const inventario: Inventario[] = response.map(item => {
-          const nuevoRegistro: Inventario = new Inventario();
-          nuevoRegistro.clave = item.clave_cnis;
-          nuevoRegistro.partida = ''; // item.lote || '';
-          nuevoRegistro.descripcion = '';
-          nuevoRegistro.disponible = item.existencia;
-          nuevoRegistro.almacen = (existencia === Existencias.HGSF) ?
-                                    'HOSPITAL COMUNITARIO SAN FELIPE' : item.alias_sas!;
-          nuevoRegistro.fuente = '';
-          nuevoRegistro.comprometidos = 0;
-          nuevoRegistro.lote = item.lote || '';
-          nuevoRegistro.caducidad = item.fecha_caducidad as string;
-          nuevoRegistro.fecha_entrada = null;
-          return nuevoRegistro;
-        });
-        const inventarioNormalizado = this.normalizarClavesInventario(inventario);
-
-        // console.log('🔁 InventarioService.refrescarDatosExistencias() HGSF - Serializando y comprimiendo ' + inventarioNormalizado.length + ' registros.' );
-        // 1) Serializar y comprimir
-        this.serializarYComprimir(inventarioNormalizado, existencia);
+        this.publicarHospital(existencia, response);
       },
       error: (err) => {
         console.error('❌ InventarioService.refrescarDatosExistencias() ' + existencia + ' - Error al cargar datos:', err);
@@ -349,6 +311,63 @@ export class InventarioService {
       }
     });
 
+  }
+
+  private publicarAlmacenes(rows: TemporalExistenciaRow[]): void {
+    // Mapeo TemporalExistenciaRow -> Inventario
+    const inventario: Inventario[] = rows.map(r => {
+      const i = new Inventario();
+      i.procedencia = procedenciaOriginal(r);
+      i.clave = r.clave_cnis;
+      i.partida = ''; // no viene, lo podemos enriquecer luego si hace falta
+      i.descripcion = ''; // se puede enriquecer con ArticulosService después
+      i.disponible = r.existencia;
+      i.almacen = (r.alias_sas ?? '').toUpperCase(); // o r.alias_sas / r.cluessa / lo que prefieras
+      i.comprometidos = 0;
+      i.lote = r.lote || '';
+      i.caducidad = r.fecha_caducidad as any;
+      i.fuente = ''; //(r.fuente ?? '').toUpperCase();
+      i.fecha_entrada = null;
+      return i;
+    });
+
+    const inventarioNormalizado = this.normalizarClavesInventario(inventario);
+
+    // Serializar + comprimir
+    const raw = JSON.stringify(inventarioNormalizado);
+    const compressed = LZString.compress(raw);
+    try {
+      localStorage.setItem(StorageVariables.SOLICITUD_INVENTARIO, compressed);
+      localStorage.setItem(StorageVariables.SOLICITUD_INVENTARIO_TS, new Date().toISOString());
+    } catch {
+      console.warn('😱 InventarioService.refrescarDatosInventarioDesdePostgres() - localStorage lleno, omitiendo guardado');
+    }
+
+    this.inventarioSubject.next(inventarioNormalizado);
+  }
+
+  private publicarHospital(existencia: Existencias, response: TemporalExistenciaRow[]): void {
+    const inventario: Inventario[] = response.map(item => {
+      const nuevoRegistro: Inventario = new Inventario();
+      nuevoRegistro.clave = item.clave_cnis;
+      nuevoRegistro.partida = ''; // item.lote || '';
+      nuevoRegistro.descripcion = '';
+      nuevoRegistro.disponible = item.existencia;
+      nuevoRegistro.almacen = (existencia === Existencias.HGSF) ?
+                                'HOSPITAL COMUNITARIO SAN FELIPE' : item.alias_sas!;
+      nuevoRegistro.procedencia = procedenciaOriginal(item);
+      nuevoRegistro.fuente = '';
+      nuevoRegistro.comprometidos = 0;
+      nuevoRegistro.lote = item.lote || '';
+      nuevoRegistro.caducidad = item.fecha_caducidad as string;
+      nuevoRegistro.fecha_entrada = null;
+      return nuevoRegistro;
+    });
+    const inventarioNormalizado = this.normalizarClavesInventario(inventario);
+
+    // console.log('🔁 InventarioService.refrescarDatosExistencias() HGSF - Serializando y comprimiendo ' + inventarioNormalizado.length + ' registros.' );
+    // 1) Serializar y comprimir
+    this.serializarYComprimir(inventarioNormalizado, existencia);
   }
 
   private generarURLParaExistencia(existencia: Existencias = Existencias.HGENS): string {
@@ -594,6 +613,10 @@ export class InventarioService {
  * - Si no hay datos o están vencidos → llama a refrescarDatosExistencias(existencia)
  */
   initExistencia(existencia: Existencias): void {
+    if (this.emitirExistenciaLocal(existencia)) this.refrescarDatosExistencias(existencia);
+  }
+
+  private emitirExistenciaLocal(existencia: Existencias, conservarEnMemoria = false): boolean {
     const comprimido = localStorage.getItem(existencia);
     let inventario: Inventario[] = [];
 
@@ -602,15 +625,52 @@ export class InventarioService {
       inventario = raw ? JSON.parse(raw) : [];
     }
 
-    this.existenciasSubject.get(existencia)!.next(inventario);
+    const subject = this.existenciasSubject.get(existencia)!;
+    if (!conservarEnMemoria || inventario.length || !subject.getValue().length) subject.next(inventario);
 
     const tsStr = localStorage.getItem(`TS_${existencia}`);
     const expired = this.isExpired(tsStr);
     const noData = !inventario || inventario.length === 0;
 
-    if (noData || expired) {
-      this.refrescarDatosExistencias(existencia);
-    }
+    return noData || expired;
+  }
+
+  leerExistenciasConsolidadas(forzar = false): Observable<void> {
+    return defer(() => {
+      const hospitales = Object.values(Existencias)
+        .filter(key => forzar || this.emitirExistenciaLocal(key, true))
+        .map(key => ({ key, cluesimb: hospitalesData.find(h => h.key === key)!.cluesimb }));
+      const incluirAlmacenes = forzar || this.inventarioSubject.getValue().length === 0;
+      if (!hospitales.length && !incluirAlmacenes) return of(undefined);
+
+      let params = new HttpParams().set('incluirAlmacenes', incluirAlmacenes);
+      if (hospitales.length) params = params.set('hospitales', hospitales.map(h => h.cluesimb).join(','));
+      if (incluirAlmacenes) this.cargandoInventarioBehaviorSubject.next(true);
+      return this.http.get<LecturaConsolidada>(environment.apiUrl + '/existencias-temp/lectura-consolidada', { params }).pipe(
+        map(res => {
+          const filasValidas = (rows: TemporalExistenciaRow[] | undefined) =>
+            Array.isArray(rows) && rows.every(row => typeof row?.clave_cnis === 'string'
+              && (row.alias_sas == null || typeof row.alias_sas === 'string'));
+          if (!Array.isArray(res?.hospitales) || res.hospitales.length !== hospitales.length
+            || hospitales.some((h, i) => res.hospitales[i]?.cluesimb !== h.cluesimb || !filasValidas(res.hospitales[i].rows))
+            || (incluirAlmacenes ? !filasValidas(res.almacenes?.rows) : res.almacenes !== null)) {
+            throw new Error('Respuesta de existencias consolidada inválida');
+          }
+          for (const [i, { key }] of hospitales.entries()) {
+            const rows = res.hospitales[i].rows;
+            if (rows.length) this.publicarHospital(key, rows);
+            else {
+              this.limpiarExistencias(key);
+              this.existenciasSubject.get(key)!.next([]);
+            }
+          }
+          if (res.almacenes) this.publicarAlmacenes(res.almacenes.rows);
+        }),
+        finalize(() => {
+          if (incluirAlmacenes) this.cargandoInventarioBehaviorSubject.next(false);
+        }),
+      );
+    });
   }
 
   /** Inicializa TODAS las existencias (se usa en DashboardAbasto) */

@@ -1,20 +1,33 @@
 <!-- src/app/features/dashboard-abasto/inventario-tab/inventario-tab.component.html -->
 <!-- Deprecado. Se reemplazará por un módulo más completo a futuro. -->
 <div class="p-4 space-y-4">
+  <div class="flex flex-col gap-1 border-b border-slate-200 pb-3 sm:flex-row sm:items-baseline sm:justify-between">
+    <h1 class="text-xl font-bold text-green-900">Existencias</h1>
+    @if (snapshotCargadoEn(); as corte) {
+      <p class="text-xs text-slate-500">Última actualización de existencias: {{ corte | date:'dd/MM/yyyy HH:mm' }}</p>
+    } @else if (snapshotInfoLoaded()) {
+      <p class="text-xs text-slate-500">Fecha de corte no disponible.</p>
+    }
+  </div>
+  @if (exportError()) {
+    <div class="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800" role="alert">
+      {{ exportError() }}
+    </div>
+  }
   <!-- Filtros -->
   <div class="flex flex-wrap items-center gap-3">
     <!-- Búsqueda -->
     <input [ngModel]="query()" (ngModelChange)="query.set($event)"
       placeholder="Buscar (clave, descripción, lote, unidad, CLUES)"
-      class="px-3 py-2 w-full rounded-lg border md:w-96" />
+      class="h-10 w-full flex-1 min-w-[240px] rounded-lg border border-gray-300 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-green-500 md:max-w-md" />
 
     <!-- 🔽 Select Ruta de la Salud -->
-    <div class="w-56">
+    <div class="w-full sm:w-56">
       <label for="kitRutaInventario" class="sr-only">Ruta de la Salud</label>
       <select id="kitRutaInventario"
-        class="block px-3 py-2 w-full text-sm text-gray-700 bg-white rounded-xl border-gray-300 border focus:outline-none focus:ring-2 focus:ring-green-500"
+        class="block h-10 w-full rounded-lg border border-gray-300 bg-white px-3 text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-green-500"
         [ngModel]="rdlsMode()" (ngModelChange)="onRdlSModeChange($event)">
-        <option value="INV_ALL">Inventario · todas las claves</option>
+        <option value="INV_ALL">Existencias · todas las claves</option>
         <option value="RDLS_ALL">RdlS · todas las claves</option>
         <option *ngFor="let kit of kitsRuta()" [ngValue]="kit">
           {{ kit }}
@@ -27,17 +40,18 @@
     </span>
 
     <!-- Fuente -->
-    <select [ngModel]="fuente()" (ngModelChange)="fuente.set($event)" class="px-3 py-2 rounded-lg border">
+    <select [ngModel]="fuente()" (ngModelChange)="fuente.set($event)"
+      class="h-10 w-full rounded-lg border border-gray-300 bg-white px-3 text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-green-500 sm:w-44">
       <option value="ALL">Todos</option>
       <option value="HOSPITAL">Hospitales</option>
       <option value="ALMACEN">Almacenes</option>
     </select>
 
-    <div class="ml-auto text-sm text-gray-600">
+    <div class="w-full sm:ml-auto sm:w-auto text-sm text-gray-600">
       <ng-container *ngIf="!loading(); else loadingTpl">
-        <button (click)="exportarExcel()"
-          class="flex items-center gap-2 py-1 px-4 text-white font-semibold bg-green-600 shadow-sm cursor-pointer hover:bg-green-700 rounded">
-          📤 Exportar a Excel
+        <button type="button" (click)="exportarExcel()" [disabled]="exportandoExcel()"
+          class="flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-green-600 px-4 text-sm font-semibold text-white shadow-sm cursor-pointer hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed sm:w-auto">
+          {{ exportandoExcel() ? 'Preparando Excel…' : '📤 Exportar Excel' }}
         </button>
       </ng-container>
       <ng-template #loadingTpl> Cargando… </ng-template>
@@ -64,37 +78,41 @@
             <th class="p-2">Entidad</th>
             <th class="p-2">CLUES</th>
             <th class="p-2">Unidad</th>
-            <th class="p-2">Orden Suministro</th>
+            <th class="p-2">Orden de suministro</th>
             <th class="p-2">RFC Proveedor</th>
             <th class="p-2">Fuente Financ.</th>
-            <th class="p-2">Partida</th>
             <th class="p-2">Clave</th>
             <th class="p-2">Categoria</th>
             <th class="p-2">Grupo/Insumo</th>
             <th class="p-2">Descripción</th>
             <th class="p-2">Precio Unit.</th>
             <th class="p-2">Valor Total</th>
-            <th class="p-2">Insumo en CPM</th>
-            <th class="p-2">Estado</th>
-            <th class="p-2">Inventario Disp.</th>
+            <th class="p-2">Existencias disponibles</th>
             <th class="p-2">U. Medida</th>
             <th class="p-2">Lote</th>
             <th class="p-2">Caducidad</th>
-            <th class="p-2">Fabricación</th>
-            <th class="p-2">Recepción</th>
             <!-- <th class="p-2">Fuente</th> -->
           </tr>
         </thead>
         <tbody>
-          <tr *ngFor="let r of pageSlice()" class="odd:bg-white even:bg-green-50">
+          <tr *ngFor="let r of pageSlice(); let i = index; trackBy: trackByFila" class="odd:bg-white even:bg-green-50">
+            @let vista = presentacionPagina()[i];
             <td class="p-2">BAJA CALIFORNIA</td>
-            <td class="p-2">{{ r.clues }}</td>
+            <td class="p-2 whitespace-nowrap">{{ r.clues || 'Sin dato' }}</td>
             <td class="p-2">{{ r.unidadOrigenTexto || '—' }}</td>
             <td class="p-2">{{ r.ordenDeSuministro || '—' }}</td>
             <td class="p-2">{{ r.rfcProveedor || '—' }}</td>
             <td class="p-2">{{ r.fuenteFinanciamiento || '—' }}</td>
-            <td class="p-2">{{ r.partidaPresupuestal || '—' }}</td>
-            <td class="p-2 font-mono">{{ r.clave }}</td>
+            <td class="p-2 font-mono whitespace-nowrap">
+              <button
+                type="button"
+                (click)="consultarOrdenesDeClave(r.clave, $event)"
+                [attr.aria-label]="'Consultar órdenes de suministro para clave ' + r.clave"
+                title="Consultar órdenes de suministro"
+                class="text-left underline decoration-dotted underline-offset-2 text-emerald-800 hover:text-emerald-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-700 rounded cursor-pointer">
+                {{ r.clave }}
+              </button>
+            </td>
             <td class="p-2">{{ r.categoria }}</td>
             <td class="p-2">{{ r.grupoInsumo }}</td>
             <td class="p-2" [attr.title]="r.descripcion || '—'">
@@ -103,14 +121,17 @@
             </td>
             <td class="p-2">{{ r.precioUnitario == null ? '—' : (r.precioUnitario | number:'1.2-2') }}</td>
             <td class="p-2">{{ r.valorTotal == null ? '—' : (r.valorTotal | number:'1.2-2') }}</td>
-            <td class="p-2">{{ r.insumoEnCPM }}</td>
-            <td class="p-2">{{ r.estadoInsumo }}</td>
-            <td class="p-2 font-semibold">{{ r.inventarioDisponible | number }}</td>
+            <td class="p-2">
+              <details>
+                <summary class="list-none cursor-pointer font-semibold focus-visible:outline">
+                  {{ r.inventarioDisponible | number }}<span class="sr-only">, detalle de conversión</span>
+                </summary>
+                <div class="text-xs text-slate-600">{{ vista.conversion }}</div>
+              </details>
+            </td>
             <td class="p-2">{{ r.unidadMedida || '—' }}</td>
             <td class="p-2 font-mono">{{ r.lote || '—' }}</td>
-            <td class="p-2">{{ r.fechaCaducidad }}</td>
-            <td class="p-2">{{ r.fechaFabricacion }}</td>
-            <td class="p-2">{{ r.fechaRecepcion }}</td>
+            <td class="p-2">{{ vista.caducidadVisible ?? 'Sin dato' }}</td>
             <!-- <td class="p-2">{{ r.tipoFuente }}</td> -->
           </tr>
         </tbody>
@@ -129,7 +150,7 @@
       <!-- Botón Exportar a la derecha -->
       <button (click)="exportarExcel()"
         class="flex items-center gap-2 py-1 px-4 text-white font-semibold bg-green-600 shadow-sm cursor-pointer hover:bg-green-700 rounded">
-        📤 Exportar
+        📤 Exportar existencias
       </button>
     </div>
   </div>
@@ -171,5 +192,17 @@
   <div class="text-xs text-gray-500">
     · componente en construcción ·
   </div>
+
+  <app-ordenes-clave-modal
+    [visible]="ordenesModalVisible()"
+    [clave]="ordenesModalClave()"
+    [estado]="ordenesModalEstado()"
+    [ordenes]="ordenesModalRows()"
+    [windowDays]="ordenesWindowDays"
+    [incluyeNoRecibidas]="ordenesIncluyeNoRecibidas"
+    [limit]="ordenesLimit"
+    [errorMsg]="ordenesModalError()"
+    (cerrar)="cerrarOrdenesModal()"
+    (reintentar)="reintentarOrdenesModal()" />
 
 </div>

@@ -21,7 +21,6 @@ export function agregarHojasProgramaticas(
     ['Validación', 'Los desgloses con cantidades discrepantes quedan sin atribución. Las secciones indican pertenencia catalográfica.'],
   ];
   const dato = (valor: number | null) => valor ?? 'N/D';
-  const porcentaje = (valor: number | null) => valor === null ? 'N/D' : valor / 100;
   const hoja = (nombre: string, titulos: string[], datos: unknown[][], porcentajes: number[]) => {
     const sheet = x.utils.aoa_to_sheet([...metadata, [], titulos, ...datos]);
     const encabezado = metadata.length + 1;
@@ -40,7 +39,7 @@ export function agregarHojasProgramaticas(
       'Jurisdicción', 'Municipio', 'Unidad médica', 'CLUES',
       ...(aps ? ['Ramificación APS catalográfica'] : ['Programa Preventivo', 'Sección catalográfica']),
       'Clave CNIS', 'Descripción', 'Cantidad solicitada', 'Origen registrado/inferido',
-      'Surtido atribuible', 'Pendiente', 'Excedente', 'Cobertura', 'Porcentaje surtido/solicitado', 'Condición de atribución',
+      'Surtido atribuible', 'Pendiente', 'Excedente', 'Condición de atribución',
     ];
     const datos = filas.filter(f => (f.vertiente === 'APS') === aps).map(f => {
       const pedido = pedidos.get(idClave(f))!;
@@ -48,11 +47,10 @@ export function agregarHojasProgramaticas(
         pedido.jurisdiccion || 'N/D', pedido.municipio, pedido.nombre, f.clues,
         ...(!aps ? [f.programaNombre ?? f.programa] : []),
         f.ramificaciones.join(', ') || 'N/D', f.clave, pedido.descripcion, f.cantidad, f.evidencia,
-        dato(f.surtido), dato(f.pendiente), dato(f.excedente), porcentaje(f.cobertura),
-        porcentaje(f.relacion), f.condicion,
+        dato(f.surtido), dato(f.pendiente), dato(f.excedente), f.condicion,
       ];
     });
-    hoja(aps ? 'ABASTO_APS' : 'ABASTO_PREVENTIVOS', titulos, datos, [titulos.length - 3, titulos.length - 2]);
+    hoja(aps ? 'ABASTO_APS' : 'ABASTO_PREVENTIVOS', titulos, datos, []);
   }
 
   const grupos = new Map<string, { nombre: string; filas: FilaProgramatica[] }>([
@@ -67,9 +65,6 @@ export function agregarHojasProgramaticas(
   const resumen = [...grupos.values()].map(grupo => {
     const evaluables = grupo.filas.filter(f => f.cobertura !== null);
     const compartidas = grupo.filas.filter(f => f.condicion === 'COMPARTIDO');
-    const solicitado = evaluables.reduce((sum, f) => sum + f.cantidad, 0);
-    const surtido = evaluables.reduce((sum, f) => sum + (f.surtido ?? 0), 0);
-    const cubierto = evaluables.reduce((sum, f) => sum + Math.min(Math.max(f.surtido ?? 0, 0), f.cantidad), 0);
     const completas = evaluables.filter(f => (f.surtido ?? 0) >= f.cantidad).length;
     const parciales = evaluables.filter(f => (f.surtido ?? 0) > 0 && (f.surtido ?? 0) < f.cantidad).length;
     const porClaves = evaluables.length ? 100 * completas / evaluables.length : null;
@@ -78,20 +73,21 @@ export function agregarHojasProgramaticas(
       datos: [
         grupo.nombre, new Set(grupo.filas.map(f => f.clues)).size, evaluables.length, completas, parciales,
         evaluables.length - completas - parciales, compartidas.length,
-        grupo.filas.reduce((sum, f) => sum + f.cantidad, 0), solicitado,
-        compartidas.reduce((sum, f) => sum + f.cantidad, 0), evaluables.length ? surtido : 'N/D',
+        grupo.filas.reduce((sum, f) => sum + f.cantidad, 0),
+        evaluables.reduce((sum, f) => sum + f.cantidad, 0),
+        compartidas.reduce((sum, f) => sum + f.cantidad, 0),
+        evaluables.length ? evaluables.reduce((sum, f) => sum + (f.surtido ?? 0), 0) : 'N/D',
         evaluables.length ? evaluables.reduce((sum, f) => sum + (f.pendiente ?? 0), 0) : 'N/D',
         evaluables.length ? evaluables.reduce((sum, f) => sum + (f.excedente ?? 0), 0) : 'N/D',
-        porcentaje(porClaves), porcentaje(solicitado ? 100 * cubierto / solicitado : null),
-        porcentaje(solicitado ? 100 * surtido / solicitado : null),
+        porClaves === null ? 'N/D' : porClaves / 100,
       ],
     };
   }).sort((a, b) => (b.porClaves ?? -1) - (a.porClaves ?? -1) || a.nombre.localeCompare(b.nombre, 'es'));
   hoja('COBERTURA_POR_PROGRAMA', [
     'Vertiente o programa', 'Unidades solicitantes', 'Claves evaluables', 'Claves completamente cubiertas',
     'Claves parcialmente cubiertas', 'Claves sin surtimiento atribuible', 'Claves compartidas', 'Cantidad solicitada',
-    'Cantidad evaluable con atribución', 'Cantidad excluida por condición compartida', 'Surtido atribuible',
-    'Cantidad pendiente', 'Cantidad excedente', '% claves completamente abastecidas',
-    '% cobertura por cantidad', '% surtido/solicitado',
-  ], resumen.map(f => f.datos), [13, 14, 15]);
+    'Cantidad evaluable con atribución', 'Cantidad excluida por condición compartida',
+    'Surtido atribuible', 'Cantidad pendiente', 'Cantidad excedente',
+    '% claves completamente abastecidas',
+  ], resumen.map(f => f.datos), [13]);
 }
