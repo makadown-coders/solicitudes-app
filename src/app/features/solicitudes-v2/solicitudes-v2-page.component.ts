@@ -900,14 +900,18 @@ export class SolicitudesV2PageComponent implements OnInit {
         const id = identidad(fila.clave);
         repeticiones.set(id, (repeticiones.get(id) ?? 0) + 1);
       }
-      this.vistaPreviaPrecarga.set(filas.map(fila => ({
-        ...fila,
-        renglon: resultados.get(fila.clave)?.renglon ?? null,
-        duplicada: (repeticiones.get(identidad(fila.clave)) ?? 0) > 1,
-        motivo: resultados.get(fila.clave)?.motivo ?? 'La clave está vacía o su formato no es válido.',
-        cantidadActual: actuales.get(identidad(fila.clave)),
-        sugerencia: resultados.get(fila.clave)?.sugerencia ?? null,
-      })));
+      this.vistaPreviaPrecarga.set(filas.map(fila => {
+        const sugerencia = resultados.get(fila.clave)?.sugerencia ?? null;
+        return {
+          ...fila,
+          renglon: resultados.get(fila.clave)?.renglon ?? null,
+          duplicada: (repeticiones.get(identidad(fila.clave)) ?? 0) > 1,
+          motivo: resultados.get(fila.clave)?.motivo ?? 'La clave está vacía o su formato no es válido.',
+          cantidadActual: actuales.get(identidad(fila.clave)),
+          sugerencia,
+          sugerenciaDuplicada: Boolean(sugerencia && (repeticiones.get(sugerencia.claveNormalizada) ?? 0) > 0),
+        };
+      }));
     } catch (error) {
       if (secuencia === this.secuenciaPrecarga) {
         this.errorPrecarga.set(error instanceof Error ? error.message : 'No fue posible leer la precarga.');
@@ -919,7 +923,7 @@ export class SolicitudesV2PageComponent implements OnInit {
 
   aplicarSugerenciaPrecarga(filaObjetivo: FilaVistaPreviaV2): void {
     const sugerencia = filaObjetivo.sugerencia;
-    if (!sugerencia) return;
+    if (!sugerencia || filaObjetivo.sugerenciaDuplicada) return;
     const actuales = new Map(this.miSolicitud().map(row => [row.claveNormalizada, row.cantidad]));
     const actualizadas = this.vistaPreviaPrecarga().map(f =>
       f.fila === filaObjetivo.fila
@@ -929,6 +933,7 @@ export class SolicitudesV2PageComponent implements OnInit {
             renglon: sugerencia,
             motivo: '',
             sugerencia: null,
+            sugerenciaDuplicada: false,
             cantidadActual: actuales.get(sugerencia.claveNormalizada),
           }
         : f
@@ -941,6 +946,7 @@ export class SolicitudesV2PageComponent implements OnInit {
     this.vistaPreviaPrecarga.set(actualizadas.map(f => ({
       ...f,
       duplicada: (repeticiones.get(f.renglon?.claveNormalizada ?? f.clave) ?? 0) > 1,
+      sugerenciaDuplicada: Boolean(f.sugerencia && (repeticiones.get(f.sugerencia.claveNormalizada) ?? 0) > 0),
     })));
   }
 
