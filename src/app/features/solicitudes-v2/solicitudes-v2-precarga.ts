@@ -31,9 +31,9 @@ export function clavePrecarga(valor: unknown): string {
   if (typeof valor !== 'string') return '';
   const limpia = valor.trim().toUpperCase();
   if (!/^[0-9]+(?:\.[0-9]+)*$/.test(limpia) || limpia.length < 2 || limpia.length > 50) return '';
-  // Sólo se corrige el sufijo .00 de 080. Los sufijos válidos conservan su identidad.
-  const clave = limpia.replace(/^(080[.][0-9]{3}[.][0-9]{4})[.]00$/, '$1');
-  if (/^(080[0-9]{7})00$/.test(clave)) return clave.replace(/^(080)([0-9]{3})([0-9]{4})00$/, '$1.$2.$3');
+  // Se corrige el sufijo .00 de 040, 060 y 080. Los sufijos válidos conservan su identidad.
+  const clave = limpia.replace(/^((?:040|060|080)[.][0-9]{3}[.][0-9]{4})[.]00$/, '$1');
+  if (/^((?:040|060|080)[0-9]{7})00$/.test(clave)) return clave.replace(/^(040|060|080)([0-9]{3})([0-9]{4})00$/, '$1.$2.$3');
   return clave;
 }
 
