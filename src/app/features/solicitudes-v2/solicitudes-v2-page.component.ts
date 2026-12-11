@@ -14,7 +14,7 @@ import { SolicitudesV2ExcelService } from './solicitudes-v2-excel.service';
 import { MAX_CLAVES_VERIFICACION_V2, SolicitudesV2OperativoService } from './solicitudes-v2-operativo.service';
 import { SolicitudesV2PresentacionComponent } from './solicitudes-v2-presentacion.component';
 import { SolicitudesV2AyudaComponent } from './solicitudes-v2-ayuda.component';
-import { FilaVistaPreviaV2, leerPrecargaV2 } from './solicitudes-v2-precarga';
+import { FilaVistaPreviaV2, clavesCandidatasSugerencia, leerPrecargaV2 } from './solicitudes-v2-precarga';
 
 type OperacionPreparadaV2 = Readonly<{ operacionId: string; contenido: string }>;
 
@@ -831,30 +831,51 @@ export class SolicitudesV2PageComponent implements OnInit {
       if (secuencia !== this.secuenciaPrecarga) return;
       const catalogo = new Map(this.renglones().map(row => [row.claveNormalizada, row]));
       const claves = [...new Set(filas.map(f => f.clave).filter(Boolean))];
-      const resultados = new Map<string, { renglon: SolicitudV2Renglon | null; motivo: string }>();
+      const resultados = new Map<string, { renglon: SolicitudV2Renglon | null; motivo: string; sugerencia: SolicitudV2Renglon | null }>();
       let siguiente = 0;
+      const buscarSugerencia = async (clave: string): Promise<SolicitudV2Renglon | null> => {
+        for (const cand of clavesCandidatasSugerencia(clave)) {
+          const localCand = catalogo.get(cand);
+          if (localCand) return localCand;
+          try {
+            const datoCand = await firstValueFrom(this.operativoApi.consultarClave(unidad.id, cand));
+            const vigenteCand = catalogo.get(this.normalizarClave(datoCand.clave));
+            if (vigenteCand) return vigenteCand;
+            if (datoCand.estado === 'IDENTIFICADA' && !datoCand.perteneceUniverso) {
+              return this.crearRenglonExterno(this.normalizarClave(datoCand.clave), null, datoCand);
+            }
+          } catch {
+            // Ignorar errores en búsqueda de sugerencias
+          }
+        }
+        return null;
+      };
       const resolver = async () => {
         while (secuencia === this.secuenciaPrecarga && siguiente < claves.length) {
           const clave = claves[siguiente++];
           const local = catalogo.get(clave);
           if (local) {
-            resultados.set(clave, { renglon: local, motivo: '' });
+            resultados.set(clave, { renglon: local, motivo: '', sugerencia: null });
             continue;
           }
           try {
             const dato = await firstValueFrom(this.operativoApi.consultarClave(unidad.id, clave));
             const vigente = catalogo.get(this.normalizarClave(dato.clave));
-            if (vigente) resultados.set(clave, { renglon: vigente, motivo: '' });
+            if (vigente) resultados.set(clave, { renglon: vigente, motivo: '', sugerencia: null });
             else if (dato.estado === 'IDENTIFICADA' && !dato.perteneceUniverso) {
-              resultados.set(clave, { renglon: this.crearRenglonExterno(clave, null, dato), motivo: '' });
-            } else resultados.set(clave, {
-              renglon: null,
-              motivo: dato.estado === 'AMBIGUA' ? 'Ficha institucional ambigua.'
-                : dato.perteneceUniverso ? 'La clave pertenece al universo, pero no está disponible en el catálogo activo.'
-                : 'Sin ficha institucional identificable.',
-            });
+              resultados.set(clave, { renglon: this.crearRenglonExterno(clave, null, dato), motivo: '', sugerencia: null });
+            } else {
+              const sugerencia = await buscarSugerencia(clave);
+              resultados.set(clave, {
+                renglon: null,
+                motivo: dato.estado === 'AMBIGUA' ? 'Ficha institucional ambigua.'
+                  : dato.perteneceUniverso ? 'La clave pertenece al universo, pero no está disponible en el catálogo activo.'
+                  : 'Sin ficha institucional identificable.',
+                sugerencia,
+              });
+            }
           } catch {
-            resultados.set(clave, { renglon: null, motivo: 'No fue posible verificar la clave.' });
+            resultados.set(clave, { renglon: null, motivo: 'No fue posible verificar la clave.', sugerencia: null });
           }
         }
       };
@@ -875,6 +896,7 @@ export class SolicitudesV2PageComponent implements OnInit {
         duplicada: (repeticiones.get(identidad(fila.clave)) ?? 0) > 1,
         motivo: resultados.get(fila.clave)?.motivo ?? 'La clave está vacía o su formato no es válido.',
         cantidadActual: actuales.get(identidad(fila.clave)),
+        sugerencia: resultados.get(fila.clave)?.sugerencia ?? null,
       })));
     } catch (error) {
       if (secuencia === this.secuenciaPrecarga) {
@@ -883,6 +905,33 @@ export class SolicitudesV2PageComponent implements OnInit {
     } finally {
       if (secuencia === this.secuenciaPrecarga) this.leyendoPrecarga.set(false);
     }
+  }
+
+  aplicarSugerenciaPrecarga(filaObjetivo: FilaVistaPreviaV2): void {
+    const sugerencia = filaObjetivo.sugerencia;
+    if (!sugerencia) return;
+    const actuales = new Map(this.miSolicitud().map(row => [row.claveNormalizada, row.cantidad]));
+    const actualizadas = this.vistaPreviaPrecarga().map(f =>
+      f.fila === filaObjetivo.fila
+        ? {
+            ...f,
+            clave: sugerencia.clave,
+            renglon: sugerencia,
+            motivo: '',
+            sugerencia: null,
+            cantidadActual: actuales.get(sugerencia.claveNormalizada),
+          }
+        : f
+    );
+    const repeticiones = new Map<string, number>();
+    for (const f of actualizadas) {
+      const id = f.renglon?.claveNormalizada ?? f.clave;
+      if (id) repeticiones.set(id, (repeticiones.get(id) ?? 0) + 1);
+    }
+    this.vistaPreviaPrecarga.set(actualizadas.map(f => ({
+      ...f,
+      duplicada: (repeticiones.get(f.renglon?.claveNormalizada ?? f.clave) ?? 0) > 1,
+    })));
   }
 
   autorizarReemplazoPrecarga(clave: string, autorizado: boolean): void {
