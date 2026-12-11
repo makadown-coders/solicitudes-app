@@ -1238,4 +1238,26 @@ describe('Identificación en Solicitudes V2', () => {
     expect(componente.miSolicitud().length).toBe(1);
     expect(componente.mensajeConfirmacion()).toContain('folio-incierto');
   });
+
+  it('normaliza el sufijo .00 en precarga para claves 060, 040 y 080 sin alterar 010 ni sufijos distintos', async () => {
+    const filas = await leerPrecargaV2(excel([
+      ['Clave', 'Cantidad'],
+      ['060.621.0523.00', 10],
+      ['060621052300', 5],
+      ['040.123.4567.00', 8],
+      ['040123456700', 4],
+      ['080.235.1098.00', 2],
+      ['010.000.0180.00', 12],
+      ['060.621.0523.01', 3],
+    ]));
+    expect(filas.map(f => f.clave)).toEqual([
+      '060.621.0523',
+      '060.621.0523',
+      '040.123.4567',
+      '040.123.4567',
+      '080.235.1098',
+      '010.000.0180.00',
+      '060.621.0523.01',
+    ]);
+  });
 });
