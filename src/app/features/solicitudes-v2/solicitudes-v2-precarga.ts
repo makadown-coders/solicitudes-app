@@ -12,6 +12,25 @@ export interface FilaVistaPreviaV2 extends FilaPrecargaV2 {
   duplicada: boolean;
   motivo: string;
   cantidadActual: number | null | undefined;
+  sugerencia?: SolicitudV2Renglon | null;
+}
+
+export function clavesCandidatasSugerencia(clave: string): string[] {
+  const c = clave.trim().toUpperCase();
+  const candidatas = new Set<string>();
+  if (c.startsWith('010.')) {
+    const con040 = '040.' + c.slice(4);
+    candidatas.add(con040);
+    if (con040.endsWith('.00')) candidatas.add(con040.slice(0, -3));
+    else candidatas.add(con040 + '.00');
+  } else if (c.startsWith('040.')) {
+    const con010 = '010.' + c.slice(4);
+    candidatas.add(con010);
+    if (con010.endsWith('.00')) candidatas.add(con010.slice(0, -3));
+    else candidatas.add(con010 + '.00');
+  }
+  candidatas.delete(c);
+  return [...candidatas];
 }
 
 const encabezadosClave = new Set(['clave', 'clave cnis', 'clave del insumo']);
